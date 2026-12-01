@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import secrets
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
@@ -38,6 +39,7 @@ def make_settings(
     development: bool = False,
     secret_key: str = SECRET_KEY,
     definitions_repo: str | None = None,
+    catalog_file: Path | str | None = None,
 ) -> Settings:
     text = url if isinstance(url, str) else url.render_as_string(hide_password=False)
     return Settings.model_validate(
@@ -48,15 +50,25 @@ def make_settings(
             "mcp": {"allowed_hosts": [HOST]},
             "web": {"development": development},
             **({"definitions_repo": definitions_repo} if definitions_repo else {}),
+            **({"catalog": {"file": str(catalog_file)}} if catalog_file else {}),
         }
     )
 
 
 def make_app(
-    url: URL | str, *, development: bool = False, definitions_repo: str | None = None
+    url: URL | str,
+    *,
+    development: bool = False,
+    definitions_repo: str | None = None,
+    catalog_file: Path | str | None = None,
 ) -> FastAPI:
     return create_app(
-        make_settings(url, development=development, definitions_repo=definitions_repo)
+        make_settings(
+            url,
+            development=development,
+            definitions_repo=definitions_repo,
+            catalog_file=catalog_file,
+        )
     )
 
 

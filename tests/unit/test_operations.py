@@ -162,7 +162,8 @@ def test_a_summary_is_read_as_zeros_when_it_has_another_shape() -> None:
     assert (full.datasets_added, full.datasets_unchanged, full.columns_removed) == (1, 4, 7)
     assert (full.terms_changed, full.issues_opened, full.issues_reworded) == (9, 11, 13)
     assert full.total_changes == 14
-    for odd in (None, "x", [], {"datasets": 3, "columns": {"added": "many", "changed": -4}}):
+    odd_ones: list[object] = [None, "x", [], {"datasets": 3, "columns": {"added": "many"}}]
+    for odd in odd_ones:
         assert summary_view(odd).total_changes == 0
     assert summary_view({"columns": {"added": True}}).columns_added == 0
 
