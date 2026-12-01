@@ -9,13 +9,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from makna.catalog.base import ConnectorError
-from makna.catalog.file import FileConnector
+from makna.catalog.base import CatalogConnector, ConnectorError
 from makna.catalog.openmetadata import OpenMetadataConnector
 from makna.catalog.references import load_view, open_issues
-from makna.catalog.sync import sync_catalog
+from makna.catalog.sync import SyncBusy
 from makna.cli import accounts as account_commands
 from makna.config import (
+    DEFAULT_CATALOG_FILE,
+    CatalogSettings,
     ConfigError,
     load_engine_runtime,
     load_governance_runtime,
@@ -23,25 +24,28 @@ from makna.config import (
     load_search_runtime,
     load_tag_map,
 )
-from makna.definitions.loader import definition_objects, load_definitions, official_objects
+from makna.definitions.loader import definition_objects, load_definitions
 from makna.definitions.repo import GitRepo, RepoMode, RepoUnusable, repository_mode
 from makna.engine.base import EngineError
 from makna.engine.compare import catalog_schemas, compare
 from makna.engine.postgres import PostgresConnector
 from makna.index import indexer
 from makna.index.db import database_url_from_env, make_engine
-from makna.model.definitions import Entity, GlossaryTerm
 from makna.model.search import DOCUMENT_KINDS
 from makna.search.embedding import EmbeddingError, make_provider
 from makna.search.hybrid import ROLES, HybridSearch, SearchError
 from makna.services import store
 from makna.services.caller import ROLES as USER_ROLES
+from makna.services.catalog_sync import (
+    DEFAULT_DEFINITIONS,
+    DefinitionsUnusable,
+    build_connector,
+    definitions_source,
+    sync_with,
+)
 from makna.services.derive import make_derive
 from makna.services.examples import validate_for_build
 from makna.services.freshness import Failure, keep_engine_text_out_of_terminal, refresh
-
-DEFAULT_CATALOG_FILE = Path("data/catalog/lending.catalog.yaml")
-DEFAULT_DEFINITIONS = Path("semantic/definitions")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -352,15 +356,8 @@ def _definitions_directory(given: Path | None) -> Path | None:
 
 def _definitions_source(given: Path | None) -> tuple[Path | None, bool]:
     """The definitions directory and whether it is the configured repository
-    (`MAKNA_DEFINITIONS_REPO`). A directory given on the command line, and the sample directory
-    of the source tree, are not "configured": they are read as plain directories unless they hold
-    a `.git` of their own."""
-    if given is not None:
-        return given, False
-    from_env = os.environ.get("MAKNA_DEFINITIONS_REPO")
-    if from_env:
-        return Path(from_env), True
-    return (DEFAULT_DEFINITIONS if DEFAULT_DEFINITIONS.is_dir() else None), False
+    (`MAKNA_DEFINITIONS_REPO`); see `makna.services.catalog_sync.definitions_source`."""
+    return definitions_source(given, os.environ.get("MAKNA_DEFINITIONS_REPO"))
 
 
 def _mode(directory: Path, configured: bool, command: str) -> RepoMode | None:
@@ -380,20 +377,9 @@ def _openmetadata_connector() -> OpenMetadataConnector:
     `makna.catalog`, and handed over as a `SecretStr`.
     """
     runtime = load_openmetadata_runtime()
-    settings = runtime.catalog.openmetadata
-    if settings is None:
-        raise ConfigError("[catalog.openmetadata] is missing from config/makna.toml")
-    if runtime.openmetadata_token is None:
-        raise ConfigError("MAKNA_OPENMETADATA_TOKEN is not set")
-    return OpenMetadataConnector(
-        settings.base_url,
-        runtime.openmetadata_token,
-        services=settings.services,
-        source_name=settings.source_name,
-        page_size=settings.page_size,
-        max_pages=settings.max_pages,
-        timeout=settings.timeout_seconds,
-    )
+    connector = build_connector("openmetadata", None, runtime.catalog, runtime.openmetadata_token)
+    assert isinstance(connector, OpenMetadataConnector)
+    return connector
 
 
 def _catalog_sync(source: str, file: Path | None, definitions: Path | None) -> int:
@@ -402,72 +388,55 @@ def _catalog_sync(source: str, file: Path | None, definitions: Path | None) -> i
     if source != "file" and file is not None:
         print("makna catalog sync: --file is for --source file only", file=sys.stderr)
         return 2
-    connector: FileConnector | OpenMetadataConnector | None = None
+    connector: CatalogConnector | None = None
     try:
         if source == "openmetadata":
             connector = _openmetadata_connector()
         else:
-            connector = FileConnector(file or DEFAULT_CATALOG_FILE)
+            connector = build_connector(
+                "file", file or DEFAULT_CATALOG_FILE, CatalogSettings(), None
+            )
         engine = make_engine(database_url_from_env())
         tag_map = load_tag_map()
         directory, configured = _definitions_source(definitions)
-        entities: list[Entity] | None = None
-        terms: list[GlossaryTerm] = []
-        unreadable: dict[str, str] = {}
-        if directory is not None:
-            if not directory.is_dir():
-                print(f"makna catalog sync: {directory} is not a directory", file=sys.stderr)
-                return 2
-            mode = _mode(directory, configured, "makna catalog sync")
-            if mode is None:
-                return 2
-            if mode is RepoMode.REPOSITORY:
-                # A definitions repository: only what the application committed is official.
-                found = store.official_objects(GitRepo(directory), engine)
-            else:
-                found = official_objects(directory)
-            entities, terms, unreadable = found.entities, found.terms, found.invalid
-        else:
-            print(
-                "makna catalog sync: no definitions directory, reference check skipped",
-                file=sys.stderr,
-            )
-        result = sync_catalog(
-            engine,
-            connector,
-            tag_map=tag_map,
-            entities=entities,
-            glossary_terms=terms,
-            unreadable_objects=unreadable,
+        outcome = sync_with(
+            engine, connector, tag_map=tag_map, directory=directory, configured=configured
         )
     except (RuntimeError, ConfigError) as error:
         print(f"makna catalog sync: {error}", file=sys.stderr)
         return 2
+    except DefinitionsUnusable as error:
+        print(f"makna catalog sync: {error.message}", file=sys.stderr)
+        return 2
     except store.StoreError as error:
         print(f"makna catalog sync: {error}", file=sys.stderr)
         return 1
-    except (ConnectorError, SQLAlchemyError) as error:
+    except (ConnectorError, SyncBusy, SQLAlchemyError) as error:
         print(f"makna catalog sync: {error}", file=sys.stderr)
         return 1
     finally:
         if isinstance(connector, OpenMetadataConnector):
             connector.close()
-    if isinstance(connector, OpenMetadataConnector):
-        for table in connector.skipped_tables:
-            print(
-                f"makna catalog sync: skipped table {table!r} of OpenMetadata: "
-                "its name cannot be held by the common catalog model",
-                file=sys.stderr,
-            )
-        for service, count in sorted(connector.skipped_services.items()):
-            print(
-                f"makna catalog sync: skipped {count} table(s) of OpenMetadata service "
-                f"{service!r}: not in [catalog.openmetadata.services]",
-                file=sys.stderr,
-            )
-    for warning in result.warnings:
+    if outcome.reference_check_skipped:
+        print(
+            "makna catalog sync: no definitions directory, reference check skipped",
+            file=sys.stderr,
+        )
+    for table in outcome.skipped_tables:
+        print(
+            f"makna catalog sync: skipped table {table!r} of OpenMetadata: "
+            "its name cannot be held by the common catalog model",
+            file=sys.stderr,
+        )
+    for service, count in sorted(outcome.skipped_services.items()):
+        print(
+            f"makna catalog sync: skipped {count} table(s) of OpenMetadata service "
+            f"{service!r}: not in [catalog.openmetadata.services]",
+            file=sys.stderr,
+        )
+    for warning in outcome.result.warnings:
         print(f"makna catalog sync: warning: {warning}", file=sys.stderr)
-    summary = result.summary.as_dict()
+    summary = outcome.result.summary.as_dict()
     for group in ("datasets", "columns", "glossary_terms", "reference_issues"):
         print(f"{group}: " + ", ".join(f"{k} {v}" for k, v in summary[group].items()))
     return 0

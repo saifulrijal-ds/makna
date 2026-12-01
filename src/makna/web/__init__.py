@@ -24,6 +24,7 @@ from makna.web.bench import bench_router
 from makna.web.discovery import router as discovery
 from makna.web.editor import editor_router
 from makna.web.gate import SECURITY_HEADERS, WebGate, is_mcp
+from makna.web.operations import catalog_router, logs_router
 from makna.web.pages import Pages
 from makna.web.review import review_router
 from makna.web.routes import WebState, admin, router
@@ -53,6 +54,8 @@ def install(app: FastAPI, settings: Settings, services: Services) -> None:
     app.include_router(bench_router)
     app.include_router(editor_router)
     app.include_router(review_router)
+    app.include_router(logs_router)
+    app.include_router(catalog_router)
     app.include_router(discovery)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

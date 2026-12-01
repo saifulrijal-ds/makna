@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}Catalog{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/operations.css">
+<h1>Catalog</h1>
+{% if notice %}
+<p role="status" data-field="notice"><ins>{{ notice }}</ins></p>
+{% endif %}
+{% if problem %}
+<article role="alert" data-field="problem" data-code="{{ problem.code }}">
+  <header>{{ problem.headline }}</header>
+  {% if problem.message %}<p>{{ problem.message | visible }}</p>{% endif %}
+</article>
+{% endif %}
+
+{% if overview %}
+<section data-field="actions">
+  <h2>Sync</h2>
+  <p>The catalog sync reads the configured source (<code>{{ overview.source | visible }}</code>, set in <code>config/makna.toml</code>; this page cannot change it) and checks the definitions against it. A sync can take minutes: this page waits for it for a short time and then says it is still running. Only one sync runs at a time.</p>
+  <form method="post" action="/admin/catalog/sync" class="sync-buttons" data-field="catalog-sync">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Run a catalog sync</button>
+  </form>
+  {% if overview.store.mode == "repository" %}
+  <p>The index sync completes interrupted actions, records outside commits as external changes, and rebuilds the index from the definitions repository. It never accepts a rewritten history.</p>
+  <form method="post" action="/admin/catalog/index-sync" class="sync-buttons" data-field="index-sync">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="secondary">Run an index sync</button>
+  </form>
+  {% else %}
+  <p data-field="no-index-sync"><small>There is no index sync here: the definitions are not a repository that the application writes.</small></p>
+  {% endif %}
+</section>
+
+<section data-field="latest-run">
+  <h2>Last sync run</h2>
+  {% if runs %}
+  {% set run = runs[0].r %}
+  {% set s = run.summary %}
+  <p>Run {{ run.id }} of source <strong>{{ run.source | visible }}</strong> ({{ run.connector | visible }}), {{ runs[0].started }} to {{ runs[0].finished }} UTC, status {{ run.status | visible }}.</p>
+  <dl class="summary" data-field="summary">
+    <dt>Datasets</dt><dd>added {{ s.datasets_added }}, changed {{ s.datasets_changed }}, removed {{ s.datasets_removed }}, unchanged {{ s.datasets_unchanged }}</dd>
+    <dt>Columns</dt><dd>added {{ s.columns_added }}, changed {{ s.columns_changed }}, removed {{ s.columns_removed }}</dd>
+    <dt>Glossary terms</dt><dd>added {{ s.terms_added }}, changed {{ s.terms_changed }}, removed {{ s.terms_removed }}</dd>
+    <dt>Reference issues</dt><dd>opened {{ s.issues_opened }}, closed {{ s.issues_closed }}, reworded {{ s.issues_reworded }}</dd>
+    <dt>Changes in all</dt><dd>{{ s.total_changes }}</dd>
+  </dl>
+  {% else %}
+  <p data-field="no-runs">No catalog has been synced yet.</p>
+  {% endif %}
+</section>
+
+{% if runs %}
+<section data-field="runs">
+  <h2>Sync runs</h2>
+  <p>The newest {{ runs_shown }} of {{ overview.runs_total }}.</p>
+  <table class="runs">
+    <thead>
+      <tr><th>Run</th><th>Source</th><th>Connector</th><th>Started (UTC)</th><th>Finished (UTC)</th><th>Status</th><th>Datasets +/~/-</th><th>Columns +/~/-</th><th>Terms +/~/-</th><th>Issues opened/closed/reworded</th></tr>
+    </thead>
+    <tbody>
+      {% for row in runs %}
+      {% set r = row.r %}
+      {% set s = r.summary %}
+      <tr data-id="{{ r.id }}">
+        <td>{{ r.id }}</td>
+        <td>{{ r.source | visible }}</td>
+        <td>{{ r.connector | visible }}</td>
+        <td>{{ row.started }}</td>
+        <td>{{ row.finished }}</td>
+        <td>{{ r.status | visible }}</td>
+        <td>{{ s.datasets_added }}/{{ s.datasets_changed }}/{{ s.datasets_removed }}</td>
+        <td>{{ s.columns_added }}/{{ s.columns_changed }}/{{ s.columns_removed }}</td>
+        <td>{{ s.terms_added }}/{{ s.terms_changed }}/{{ s.terms_removed }}</td>
+        <td>{{ s.issues_opened }}/{{ s.issues_closed }}/{{ s.issues_reworded }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section data-field="issues-section">
+  <h2>Open reference issues</h2>
+  <p data-field="issues-total">{{ overview.issues_total }} open.{% if overview.issues_total > issues|length %} The first {{ issues_shown }} are listed; {{ overview.issues_total - issues|length }} more are not shown here (<code>makna catalog issues</code> lists them all).{% endif %}</p>
+  {% if issues %}
+  <table class="issues" data-field="issues">
+    <thead>
+      <tr><th>Object</th><th>Part</th><th>Code</th><th>Message</th><th>Opened (UTC)</th></tr>
+    </thead>
+    <tbody>
+      {% for row in issues %}
+      {% set i = row.i %}
+      <tr data-id="{{ i.id }}" data-code="{{ i.code | visible }}">
+        <td data-field="object">{% if row.href %}<a href="{{ row.href }}">{{ i.object_id | visible }}</a>{% else %}{{ i.object_id | visible }}{% endif %}</td>
+        <td data-field="part">{{ i.part | visible }}</td>
+        <td data-field="code">{{ i.code | visible }}</td>
+        <td data-field="message">{{ i.message | visible }}</td>
+        <td>{{ row.when }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+
+{% set st = overview.store %}
+<section data-field="store">
+  <h2>Definitions store</h2>
+  {% if st.mode == "none" %}
+  <p data-field="mode">No definitions repository is configured (<code>MAKNA_DEFINITIONS_REPO</code>).</p>
+  {% elif st.mode == "plain" %}
+  <p data-field="mode">The definitions are a plain directory inside another repository: read-only, with no commits and no index sync.</p>
+  {% elif st.mode == "unusable" %}
+  <p role="alert" data-field="mode"><mark>The configured definitions repository cannot be used</mark>{% if st.reason %} <small>(reason: <code>{{ st.reason | visible }}</code>)</small>{% endif %}. It is never read as plain files. Check the server log.</p>
+  {% else %}
+  <p data-field="mode">The definitions are a repository of their own that the application writes by committing.</p>
+  <p data-field="relation" data-relation="{{ st.relation }}">
+    {% if st.relation == "current" %}
+    The index is up to date: <code>last_indexed_commit</code> is <code>HEAD</code> ({{ (st.head or "")[:12] | visible }}).
+    {% elif st.relation == "behind" %}
+    The index is behind: <code>last_indexed_commit</code> {{ (st.last_indexed or "")[:12] | visible }} is {{ st.behind_by }} commit{{ "" if st.behind_by == 1 else "s" }} before <code>HEAD</code> ({{ (st.head or "")[:12] | visible }}). An index sync catches it up.
+    {% elif st.relation == "not_indexed" %}
+    Nothing has been indexed from the repository yet (<code>HEAD</code> is {{ (st.head or "")[:12] | visible }}). An index sync indexes it.
+    {% elif st.relation == "empty" %}
+    The repository has no commit yet.
+    {% elif st.relation == "rewritten" %}
+    <mark>{{ rewritten_message }}</mark> <small>(<code>HEAD</code> {{ (st.head or "")[:12] | visible }}, last indexed {{ (st.last_indexed or "")[:12] | visible }}, which is not in its history)</small>
+    {% else %}
+    The repository could not be read. Check the server log.
+    {% endif %}
+  </p>
+  <h3>Audit rows without a commit</h3>
+  <p data-field="intents-total">{{ st.intents_total }} in all{% if st.intents_total > intents|length %}; the newest {{ intents_shown }} are listed{% endif %}. A row is an action that was started and not completed yet, or one that was given up (it did not happen).</p>
+  {% if intents %}
+  <table class="intents" data-field="intents">
+    <thead>
+      <tr><th>Row</th><th>Action</th><th>Object</th><th>Actor</th><th>Started (UTC)</th><th>State</th></tr>
+    </thead>
+    <tbody>
+      {% for row in intents %}
+      {% set i = row.i %}
+      <tr data-id="{{ i.id }}"{% if i.failed %} data-failed="yes"{% endif %}>
+        <td>{{ i.id }}</td>
+        <td>{{ i.action | visible }}</td>
+        <td>{{ i.object_id | visible }}</td>
+        <td data-field="who">{{ i.actor | visible }}</td>
+        <td>{{ row.when }}</td>
+        <td>{% if i.failed %}<mark>failed</mark> <small>(given up)</small>{% else %}pending{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

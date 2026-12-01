@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Tool calls{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/operations.css">
+<h1>Tool-call log</h1>
+<p>Every call to a Makna tool, newest first. The request is shown as it was stored, after redaction; it is text that agents and users typed, so it shows what was sent, not what is true. Requests and results longer than {{ json_clip }} characters are cut and marked. At most {{ max_page }} rows per page.</p>
+
+<form method="get" action="/logs/tool-calls" data-field="filter">
+  <label for="tool">Tool</label>
+  <select name="tool" id="tool">
+    <option value="">any</option>
+    {% for t in tools %}<option value="{{ t }}"{% if t == tool_filter %} selected{% endif %}>{{ t }}</option>{% endfor %}
+  </select>
+  <label for="status">Status</label>
+  <select name="status" id="status">
+    <option value="">any</option>
+    {% for s in statuses %}<option value="{{ s }}"{% if s == status_filter %} selected{% endif %}>{{ s }}</option>{% endfor %}
+  </select>
+  <button type="submit">Filter</button>
+  <a href="{{ all_link }}">Clear</a>
+</form>
+
+{% if problem %}
+<article role="alert" data-field="problem" data-code="{{ problem.code }}">
+  <header>{{ problem.headline }}</header>
+  {% if problem.message %}<p>{{ problem.message | visible }}</p>{% endif %}
+</article>
+{% else %}
+{% if not rows %}
+<p data-field="empty">No calls match.</p>
+{% else %}
+<table class="calls" data-field="calls">
+  <thead>
+    <tr><th>Row</th><th>Time (UTC)</th><th>Channel</th><th>Tool</th><th>Status</th><th>Error code</th><th>Duration (ms)</th><th>Who</th></tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    {% set r = row.r %}
+    <tr data-id="{{ r.id }}" data-tool="{{ r.tool | visible }}" data-status="{{ r.status | visible }}">
+      <td>{{ r.id }}</td>
+      <td>{{ row.when }}</td>
+      <td data-field="channel">{{ r.channel | visible }}</td>
+      <td data-field="tool">{{ r.tool | visible }}</td>
+      <td data-field="status">{{ r.status | visible }}</td>
+      <td data-field="error-code">{{ (r.error_code or "") | visible }}</td>
+      <td data-field="duration">{{ r.duration_ms if r.duration_ms is not none else "" }}</td>
+      <td data-field="who">{% if r.user_email %}{{ r.user_email | visible }}{% endif %}{% if r.token_name %} <small>token <q>{{ r.token_name | visible }}</q></small>{% endif %}</td>
+    </tr>
+    <tr class="detail" data-id="{{ r.id }}">
+      <td colspan="8">
+        {% if r.request %}
+        <pre class="json" data-field="request">{{ r.request | visible_lines }}</pre>
+        {% if r.request_clipped %}<p data-field="request-clipped"><mark>clipped</mark> <small>(the first {{ json_clip }} characters of the stored request)</small></p>{% endif %}
+        {% endif %}
+        {% if r.result %}
+        <details>
+          <summary>Result</summary>
+          <pre class="json" data-field="result">{{ r.result | visible_lines }}</pre>
+          {% if r.result_clipped %}<p data-field="result-clipped"><mark>clipped</mark> <small>(the first {{ json_clip }} characters of the stored result)</small></p>{% endif %}
+        </details>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if older %}<p><a href="{{ older }}" data-field="older">Older calls</a></p>{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

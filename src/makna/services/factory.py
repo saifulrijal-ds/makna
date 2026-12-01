@@ -7,6 +7,7 @@ from makna.config import ConfigError, Settings
 from makna.index.db import make_engine
 from makna.search.embedding import EmbeddingError, make_provider
 from makna.services.approval import ApprovalSettings
+from makna.services.catalog_admin import CatalogSyncConfig
 from makna.services.service import Services
 
 
@@ -29,6 +30,11 @@ def build_services(settings: Settings) -> Services:
             approval=ApprovalSettings(
                 governance_team=settings.governance.team,
                 allow_self_approval=settings.allow_self_approval,
+            ),
+            catalog_sync=CatalogSyncConfig(
+                settings.catalog,
+                settings.openmetadata_token,
+                dict(settings.sensitivity.tag_map),
             ),
         )
     except (EmbeddingError, ValueError) as error:

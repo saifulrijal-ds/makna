@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
@@ -44,7 +44,7 @@ from makna.services.reviewing import (
     MAX_AUDIT_PAGE,
     ReviewItem,
 )
-from makna.web.common import Problem, problem_of, run_in_thread, status_of
+from makna.web.common import Problem, problem_of, run_in_thread, status_of, utc_text
 from makna.web.editor import KIND_LABELS, VIEW_PREFIX, edit_path
 from makna.web.pages import WebContext
 from makna.web.routes import _signed_in, _state
@@ -418,10 +418,7 @@ async def audit(
 
 
 def _utc(moment: datetime) -> str:
-    """A time of the database as UTC text, whatever time zone the database session used."""
-    if moment.tzinfo is None:  # a time without a zone is read as UTC (the column keeps zones)
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    return utc_text(moment)
 
 
 def _bad_filter(field: str) -> Problem:

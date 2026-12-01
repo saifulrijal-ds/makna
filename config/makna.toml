@@ -115,6 +115,16 @@ statement_timeout_seconds = 30
 [web]
 development = false
 
+# What the Sync button of /admin/catalog reads (ARCHITECTURE section 13, WP-19C). The page's form
+# carries no source, path, or option: only this file decides, so nobody who can click the button
+# can point the application at another file or server. `source` is "file" (the export at `file`,
+# a path relative to the directory the server runs in) or "openmetadata" (the section below and
+# MAKNA_OPENMETADATA_TOKEN). The command `makna catalog sync` has its own --source and --file
+# options and does not read these two.
+[catalog]
+source = "file"
+file = "data/catalog/lending.catalog.yaml"
+
 # The OpenMetadata catalog connector (ARCHITECTURE section 6.1, CON-2): `makna catalog sync
 # --source openmetadata`. The token comes only from MAKNA_OPENMETADATA_TOKEN. base_url must be
 # https://, except http://localhost or http://127.0.0.1, because the token is sent with every

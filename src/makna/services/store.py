@@ -77,6 +77,7 @@ logger = logging.getLogger(__name__)
 
 ADVISORY_LOCK_KEY = 0x4D414B4E41444546
 """The 64-bit key of the one lock the write path and the sync take (the bytes of `MAKNADEF`)."""
+LOCK_BUSY = "Another change to the definitions is in progress. Try again in a moment."
 LOCK_WAIT_SECONDS = 60.0
 LOCK_POLL_SECONDS = 0.05
 
@@ -159,10 +160,7 @@ def advisory_lock(engine: Engine, *, wait_seconds: float = LOCK_WAIT_SECONDS) ->
             break
         connection.close()  # waiting holds no connection
         if time.monotonic() >= deadline:
-            raise ServiceError(
-                LifecycleErrorCode.CONFLICT,
-                "Another change to the definitions is in progress. Try again in a moment.",
-            )
+            raise ServiceError(LifecycleErrorCode.CONFLICT, LOCK_BUSY)
         time.sleep(LOCK_POLL_SECONDS)
     try:
         yield HeldLock(connection)

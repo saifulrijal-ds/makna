@@ -200,11 +200,23 @@ class OpenMetadataSettings(BaseModel):
         return value
 
 
+DEFAULT_CATALOG_FILE = Path("data/catalog/lending.catalog.yaml")
+"""The sample catalog export: the file `makna catalog sync` reads when it is given none."""
+
+
 class CatalogSettings(BaseModel):
-    """`[catalog]` of `config/makna.toml`."""
+    """`[catalog]` of `config/makna.toml`.
+
+    `source` and `file` say what the Sync button of `/admin/catalog` (WP-19C) reads: the form
+    carries no source, path, or option, so a person who can click the button cannot point the
+    application at another file or server. `makna catalog sync` keeps its own `--source` and
+    `--file` options.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    source: Literal["file", "openmetadata"] = "file"
+    file: Path = DEFAULT_CATALOG_FILE
     openmetadata: OpenMetadataSettings | None = None
 
 

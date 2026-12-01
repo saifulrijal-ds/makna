@@ -40,6 +40,12 @@ from makna.services.redact import REDACTED, redact_value
 
 logger = logging.getLogger(__name__)
 
+TOOLS: tuple[str, ...] = ("search", "resolve", "get_definition", "list_related", "compile_query")
+"""The tools that leave a row: the one list, which `CallState` checks and the log page offers as a
+filter. A new tool is added here, or its first call is a programming error."""
+STATUSES: tuple[str, ...] = ("ok", "refused", "error")
+"""The values of `tool_call_log.status` (`CallState.status` and `CallState.fail`)."""
+
 INVALID = "[invalid]"
 UNLOGGABLE: dict[str, Any] = {"unloggable": True}
 FIELD_UNLOGGABLE = "[unloggable]"
@@ -112,6 +118,8 @@ class CallState:
     """What one call knows about itself while it runs; `CallLog.write` stores it."""
 
     def __init__(self, caller: Caller, tool: str) -> None:
+        if tool not in TOOLS:
+            raise ValueError(f"unknown tool {tool!r}; add it to TOOLS")
         self.caller = caller
         self.tool = tool
         self.started = time.perf_counter()

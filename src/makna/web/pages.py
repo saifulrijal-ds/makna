@@ -18,7 +18,7 @@ from starlette.responses import HTMLResponse
 from starlette.types import Scope
 
 from makna.services import Caller, permissions
-from makna.web.common import codepoints, visible
+from makna.web.common import codepoints, visible, visible_lines
 from makna.web.security import Session
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -74,9 +74,15 @@ def navigation(caller: Caller | None) -> list[tuple[str, str]]:
         links.append(("Review", "/review"))
     if permissions.can_see_audit_log(caller):
         links.append(("Audit", "/audit"))
+    if permissions.can_see_tool_call_log(caller):
+        links.append(("Tool calls", "/logs/tool-calls"))
     links.append(("Account", "/account"))
     if permissions.can_manage(caller):
-        links += [("Users", "/admin/users"), ("Tokens", "/admin/tokens")]
+        links += [
+            ("Users", "/admin/users"),
+            ("Tokens", "/admin/tokens"),
+            ("Catalog", "/admin/catalog"),
+        ]
     return links
 
 
@@ -93,6 +99,7 @@ class Pages:
         )
         self._env.filters["visible"] = visible
         self._env.filters["codepoints"] = codepoints
+        self._env.filters["visible_lines"] = visible_lines
 
     def render(
         self,
