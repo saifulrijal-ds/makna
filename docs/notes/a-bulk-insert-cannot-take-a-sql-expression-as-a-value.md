@@ -1,0 +1,1 @@
+`insert(table), [rows]` with `text("now()")` as a value fails in psycopg ("cannot adapt type 'TextClause'"), because a list of rows is an `executemany`; use a Python `datetime.now(UTC)` there (a single `.values(...)` insert accepts the expression).

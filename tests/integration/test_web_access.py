@@ -59,6 +59,13 @@ def test_every_route_but_login_healthz_and_static_redirects_to_login_when_signed
         "/review/{kind}/{name}/reject",
         "/audit",
     } <= paths
+    # The tool-call log and the catalog pages (WP-19C) too.
+    assert {
+        "/logs/tool-calls",
+        "/admin/catalog",
+        "/admin/catalog/sync",
+        "/admin/catalog/index-sync",
+    } <= paths
     public = {"/login", "/healthz", "/static"}
     checked = 0
     for path, methods in routes:
@@ -565,6 +572,8 @@ def test_the_navigation_depends_on_the_role_and_links_only_to_pages_that_exist(
         assert ("/new" in links) == (role != "viewer")
         assert ("/review" in links) == (role != "viewer")
         assert ("/audit" in links) == (role != "viewer")
+        assert ("/logs/tool-calls" in links) == (role in ("approver", "admin"))
+        assert ("/admin/catalog" in links) == (role == "admin")
 
 
 # --- fix round 1 ---

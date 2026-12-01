@@ -196,14 +196,15 @@ def test_both_buttons_need_the_csrf_token_of_the_session(web_engine: Engine, app
     own = w.page_csrf(client, "/admin/catalog")
     runs = run_count(web_engine)
     wrong = secrets.token_urlsafe(32)
+    attempts: list[dict[str, Any]] = [
+        {"data": {}},
+        {"data": {"csrf_token": ""}},
+        {"data": {"csrf_token": wrong}},
+        {"data": {}, "params": {"csrf_token": own}},
+        {"data": {}, "headers": {"X-CSRF-Token": wrong}},
+    ]
     for path in (SYNC, INDEX):
-        for arguments in (
-            {"data": {}},
-            {"data": {"csrf_token": ""}},
-            {"data": {"csrf_token": wrong}},
-            {"data": {}, "params": {"csrf_token": own}},
-            {"data": {}, "headers": {"X-CSRF-Token": wrong}},
-        ):
+        for arguments in attempts:
             response = client.post(path, **arguments)
             assert response.status_code == 403, (path, arguments)
             assert "could not be verified" in response.text
