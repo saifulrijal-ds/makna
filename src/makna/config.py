@@ -179,6 +179,7 @@ class OpenMetadataSettings(BaseModel):
     page_size: Annotated[int, Field(strict=True, ge=1, le=1000)] = 100
     max_pages: Annotated[int, Field(strict=True, ge=1, le=100_000)] = 1000
     timeout_seconds: Annotated[float, Field(gt=0, le=600)] = 30.0
+    total_seconds: Annotated[float, Field(gt=0, le=86_400)] = 900.0
 
     @field_validator("services")
     @classmethod

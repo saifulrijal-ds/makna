@@ -139,7 +139,8 @@ base_url = "http://localhost:8585"
 source_name = "openmetadata"
 page_size = 100        # tables or glossary terms per request (1 to 1000)
 max_pages = 1000       # a listing longer than this fails instead of looping
-timeout_seconds = 30
+timeout_seconds = 30   # one request, response headers included, ends within 4 times this
+total_seconds = 900    # one whole sync (all pages) ends after this many seconds
 
 [catalog.openmetadata.services]
 lending_sample = "lending"

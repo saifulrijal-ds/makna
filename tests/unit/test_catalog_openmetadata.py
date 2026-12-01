@@ -109,6 +109,7 @@ def connector(
     token: str = TOKEN,
     base_url: str = BASE,
     timeout: float = 30.0,
+    total_seconds: float = 900.0,
 ) -> OpenMetadataConnector:
     return OpenMetadataConnector(
         base_url,
@@ -117,6 +118,7 @@ def connector(
         page_size=page_size,
         max_pages=max_pages,
         timeout=timeout,
+        total_seconds=total_seconds,
         transport=httpx.MockTransport(handler),
     )
 
@@ -550,6 +552,16 @@ def test_an_answer_that_trickles_in_hits_the_overall_deadline() -> None:
     assert str(raised.value) == (
         f"OpenMetadata did not finish answering {TABLES_PATH} within 0.4 seconds"
     )
+
+
+def test_a_sync_as_a_whole_ends_at_the_total_limit_before_the_next_page() -> None:
+    instance = connector(sample_server(), page_size=1, total_seconds=0.05)
+    instance.check()
+    time.sleep(0.1)
+    with pytest.raises(ConnectorError) as raised:
+        list(instance.list_datasets())
+    assert str(raised.value) == "the sync of OpenMetadata took more than 0.05 seconds"
+    assert instance.name == "openmetadata"
 
 
 def test_the_timeout_setting_reaches_the_http_client() -> None:

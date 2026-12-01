@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
@@ -46,6 +47,9 @@ GLOSSARY_TERM_FIELDS = "relatedTerms,tags"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 MAX_BODY_BYTES = 64 * 1024 * 1024
 """The largest answer read: one page of tables with their columns. A larger body is an error."""
+JOIN_MARGIN = 0.25
+"""Seconds the waiting for a request outlasts its own deadline, so that a body that trickles in
+is reported by the reader that saw it."""
 DEADLINE_FACTOR = 4
 """A request, headers and body together, may take this many times `timeout` (the library's
 timeout is per operation, so a server that sends one byte at a time would never trip it)."""
@@ -196,6 +200,7 @@ class OpenMetadataConnector:
         page_size: int = 100,
         max_pages: int = 1000,
         timeout: float = 30.0,
+        total_seconds: float = 900.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._base_url = check_base_url(base_url)
@@ -207,6 +212,8 @@ class OpenMetadataConnector:
         self._page_size = page_size
         self._max_pages = max_pages
         self._timeout = timeout
+        self._total = total_seconds
+        self._sync_started: float | None = None
         self.skipped_services: dict[str, int] = {}
         """Service name to the number of tables skipped in the last `list_datasets` run."""
         self.skipped_tables: list[str] = []
@@ -230,11 +237,41 @@ class OpenMetadataConnector:
     # --- HTTP ---
 
     def _get(self, path: str, params: dict[str, str | int]) -> dict[str, Any]:
+        """One GET, which ends within `DEADLINE_FACTOR * timeout` **including the wait for the
+        headers** (the library's timeout restarts with every byte, so a server that drips header
+        bytes would never trip it): the request runs in a thread that is waited for up to the
+        deadline, and past it the client is closed and the request is a `ConnectorError`. A sync
+        as a whole ends within `total_seconds`, checked before each request."""
+        if self._sync_started is not None and time.monotonic() - self._sync_started > self._total:
+            raise ConnectorError(f"the sync of OpenMetadata took more than {self._total:g} seconds")
+        limit = DEADLINE_FACTOR * self._timeout
+        outcome: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                outcome["value"] = self._request(path, params, time.monotonic() + limit)
+            except BaseException as error:
+                outcome["error"] = error
+
+        worker = threading.Thread(target=run, name="makna-openmetadata-request", daemon=True)
+        worker.start()
+        worker.join(limit + JOIN_MARGIN)  # the body's own deadline, in `_read`, fires first
+        if worker.is_alive():
+            try:
+                self._client.close()  # the thread's read ends with an error and is dropped
+            except Exception:  # pragma: no cover
+                pass
+            raise ConnectorError(f"OpenMetadata did not answer {path} within {limit:g} seconds")
+        if "error" in outcome:
+            raise outcome["error"]
+        value: dict[str, Any] = outcome["value"]
+        return value
+
+    def _request(self, path: str, params: dict[str, str | int], deadline: float) -> dict[str, Any]:
         headers = {
             "Authorization": f"Bearer {self._token.get_secret_value()}",
             "Accept": "application/json",
         }
-        deadline = time.monotonic() + DEADLINE_FACTOR * self._timeout
         try:
             with self._client.stream("GET", path, params=params, headers=headers) as response:
                 status = response.status_code
@@ -315,7 +352,9 @@ class OpenMetadataConnector:
     # --- the interface ---
 
     def check(self) -> None:
-        """One authenticated request: a wrong token or URL fails here, before anything is read."""
+        """One authenticated request: a wrong token or URL fails here, before anything is read.
+        It also starts the clock of the whole sync (`total_seconds`)."""
+        self._sync_started = time.monotonic()
         self._get(TABLES_PATH, {"limit": 1})
 
     def list_datasets(self) -> Iterator[CatalogDataset]:

@@ -95,6 +95,7 @@ def build_connector(
             page_size=settings.page_size,
             max_pages=settings.max_pages,
             timeout=settings.timeout_seconds,
+            total_seconds=settings.total_seconds,
         )
     return FileConnector(file or DEFAULT_CATALOG_FILE)
 

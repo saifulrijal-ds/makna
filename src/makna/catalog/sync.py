@@ -297,10 +297,13 @@ def sync_catalog(
     """Sync one source into the catalog tables, in one transaction.
 
     The connector is read in full before the copy is touched, so a connector error leaves
-    everything as it was. A transaction-level advisory lock is taken first (`SYNC_LOCK_KEY`):
-    while another sync holds it, this one raises `SyncBusy` and reads nothing. When `entities` is
-    given, the reference check (R01 to R04) runs against the new copy and its counts go into the
-    summary; without it, issues are not touched.
+    everything as it was. A **session-level** advisory lock (`SYNC_LOCK_KEY`) on a connection of
+    its own is taken first and released on every path: while another sync holds it, this one
+    raises `SyncBusy` and reads nothing. No transaction is open while the source is read (a slow
+    source would otherwise pin the database's `xmin` for as long as it likes); the copy is
+    written in one short transaction. A process that dies loses the lock with its connection.
+    When `entities` is given, the reference check (R01 to R04) runs against the new copy and its
+    counts go into the summary; without it, issues are not touched.
     `unreadable_objects` maps object ids to the definition files that failed to load; their open
     issues are left as they are and the result carries a warning for each.
     """
@@ -309,19 +312,51 @@ def sync_catalog(
         f"definition file {path} is not valid; reference issues of {object_id} left unchanged"
         for object_id, path in unreadable.items()
     )
+    guard = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        if not guard.execute(select(func.pg_try_advisory_lock(SYNC_LOCK_KEY))).scalar_one():
+            raise SyncBusy
+        try:
+            connector.check()
+            datasets = list(connector.list_datasets())
+            terms = list(connector.list_glossary_terms())
+            return _write(
+                engine,
+                connector,
+                datasets,
+                terms,
+                tag_map,
+                entities,
+                glossary_terms,
+                unreadable,
+                warnings,
+                record_unchanged,
+            )
+        finally:
+            try:
+                guard.execute(select(func.pg_advisory_unlock(SYNC_LOCK_KEY)))
+            except Exception:
+                guard.invalidate()  # closing the real connection drops the lock
+    finally:
+        guard.close()
+
+
+def _write(
+    engine: Engine,
+    connector: CatalogConnector,
+    datasets: list[CatalogDataset],
+    terms: list[CatalogGlossaryTerm],
+    tag_map: Mapping[str, str],
+    entities: Iterable[Entity] | None,
+    glossary_terms: Iterable[GlossaryTerm] | None,
+    unreadable: dict[str, str],
+    warnings: tuple[str, ...],
+    record_unchanged: bool,
+) -> SyncResult:
     summary = SyncSummary()
     run_id: int | None = None
+    started = datetime.now(UTC)
     with engine.begin() as connection:
-        # The lock comes first and lasts to the end of the transaction, so two syncs never read
-        # the source or write the copy at once; the second one is refused, not queued.
-        if not connection.execute(
-            select(func.pg_try_advisory_xact_lock(SYNC_LOCK_KEY))
-        ).scalar_one():
-            raise SyncBusy
-        connector.check()
-        datasets = list(connector.list_datasets())
-        terms = list(connector.list_glossary_terms())
-        started = datetime.now(UTC)
         source_id = connection.execute(
             select(catalog_source.c.id).where(catalog_source.c.name == connector.name)
         ).scalar_one_or_none()
