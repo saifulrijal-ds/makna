@@ -91,6 +91,11 @@ class Ctx:
             path, data={"csrf_token": w.page_csrf(self.client, "/admin/catalog")}
         )
 
+    def answer(self, path: str) -> tuple[str, str]:
+        """Press a button: the address it redirects to, and the page that address shows."""
+        location, page = w.followed(self.client, self.post(path))
+        return location, str(page.text)
+
     def runs(self) -> int:
         return count(self.engine, sync_run)
 
@@ -167,7 +172,7 @@ def test_a_commit_made_outside_shows_the_index_behind_and_the_sync_records_it(ct
     assert head[:12] in page and new_head[:12] in page
     assert last_indexed(ctx.engine) == head
     audit = count(ctx.engine, audit_event)
-    assert ctx.post(INDEX).status_code == 303
+    assert ctx.answer(INDEX)[0].endswith("done=index-synced")
     assert last_indexed(ctx.engine) == new_head
     assert count(ctx.engine, audit_event) == audit + 1  # the outside change is recorded
     assert relation(ctx.page()) == "current"
@@ -199,7 +204,7 @@ def test_the_intents_are_listed_with_their_state_and_bounded(ctx: Ctx) -> None:
     assert "<script>alert" not in page and "&lt;U+202E&gt;" in page and chr(0x202E) not in page
     assert 'data-field="intents-total">2 in all' in page
     # An open intent that no commit matches is given up by the next sync (the note on audit rows).
-    assert ctx.post(INDEX).status_code == 303
+    assert ctx.answer(INDEX)[0].endswith("done=index-synced")
     again = ctx.page()
     assert f'<tr data-id="{pending}" data-failed="yes">' in again
     # Many rows: the newest are listed and the total is counted.
@@ -235,9 +240,9 @@ def test_a_rewritten_history_is_named_and_neither_button_accepts_it(ctx: Ctx) ->
     before = sup.state_dump(ctx.engine)
     runs = ctx.runs()
     for path in (INDEX, SYNC):
-        response = ctx.post(path)
-        assert response.status_code == 409, path
-        assert REWRITTEN_MESSAGE in response.text.replace("&#39;", "'")
+        location, page = ctx.answer(path)
+        assert location == "/admin/catalog?problem=rewritten", path
+        assert REWRITTEN_MESSAGE in page.replace("&#39;", "'")
     assert sup.state_dump(ctx.engine) == before  # nothing was rolled back
     assert ctx.runs() == runs
     assert last_indexed(ctx.engine) == indexed and sup.head(ctx.world) == reset_head
@@ -257,9 +262,9 @@ def test_a_broken_repository_is_unusable_and_never_read_as_plain_files(
     assert "cannot be used" in page and "never read as plain files" in page
     assert 'data-field="index-sync"' not in page and 'data-field="relation"' not in page
     for path in (INDEX, SYNC):
-        response = ctx.post(path)
-        assert response.status_code == 409, (how, path)
-        assert DEFINITIONS_MESSAGE in response.text
+        location, answer = ctx.answer(path)
+        assert location == "/admin/catalog?problem=definitions", (how, path)
+        assert DEFINITIONS_MESSAGE in answer
     assert sup.state_dump(ctx.engine) == before and ctx.runs() == runs
     for text_ in (page, caplog.text):
         assert str(ctx.world.repo.path) not in text_ and str(scratch) not in text_
@@ -272,7 +277,7 @@ def test_the_catalog_sync_checks_the_official_files_of_the_repository(
     ctx: Ctx, tmp_path: Path
 ) -> None:
     export_without_column(ctx.live, "customers", "city")
-    assert ctx.post(SYNC).status_code == 303
+    assert ctx.answer(SYNC)[0].endswith("done=catalog-synced")
     with ctx.engine.connect() as connection:
         issues = connection.execute(
             select(
@@ -284,7 +289,7 @@ def test_the_catalog_sync_checks_the_official_files_of_the_repository(
     # The objects are approved in the index, so the page links to them.
     assert 'href="/entities/customer"' in page
     shutil.copy(EXPORT, ctx.live)
-    assert ctx.post(SYNC).status_code == 303
+    assert ctx.answer(SYNC)[0].endswith("done=catalog-synced")
     assert "0 open." in ctx.page()
 
 
@@ -326,12 +331,12 @@ def test_a_catalog_sync_that_runs_keeps_the_index_sync_out_and_the_other_way_rou
     monkeypatch.setattr(FileConnector, "list_datasets", slow)
     monkeypatch.setattr(operations, "SYNC_WAIT_SECONDS", 0.3)
     runs = ctx.runs()
-    first = ctx.post(SYNC)
-    assert started.is_set() and first.status_code == 202
-    assert "still running" in first.text
+    location, page = ctx.answer(SYNC)
+    assert started.is_set() and location == "/admin/catalog?done=running"
+    assert "still running" in page
     for path in (INDEX, SYNC):
-        response = ctx.post(path)
-        assert response.status_code == 409 and "already running" in response.text, path
+        location, page = ctx.answer(path)
+        assert location == "/admin/catalog?problem=running" and "already running" in page, path
     release.set()
     deadline = time.monotonic() + 30
     while ctx.runs() == runs and time.monotonic() < deadline:
@@ -351,35 +356,46 @@ def test_a_catalog_sync_that_runs_keeps_the_index_sync_out_and_the_other_way_rou
 
     monkeypatch.setattr(store, "sync", slow_sync)
     monkeypatch.setattr(operations, "SYNC_WAIT_SECONDS", 0.3)
-    second = ctx.post(INDEX)
-    assert started.is_set() and second.status_code == 202
-    assert ctx.post(SYNC).status_code == 409 and ctx.runs() == runs + 1
+    assert ctx.answer(INDEX)[0] == "/admin/catalog?done=running" and started.is_set()
+    assert ctx.answer(SYNC)[0] == "/admin/catalog?problem=running" and ctx.runs() == runs + 1
     release.set()
     monkeypatch.setattr(operations, "SYNC_WAIT_SECONDS", 30.0)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        response = ctx.post(SYNC)
-        if response.status_code != 409:
+        location = ctx.answer(SYNC)[0]
+        if not location.endswith("problem=running"):
             break
         time.sleep(0.05)
-    assert response.status_code == 303
+    assert location.endswith("done=catalog-synced")
 
 
 # --- failures of the index sync are shown by class ---
 
 
 @pytest.mark.parametrize(
-    ("error", "message", "status"),
+    ("error", "message", "key"),
     [
-        (lambda m: store.StoreError(f"the repository cannot be read ({m})"), STORE_MESSAGE, 409),
-        (lambda m: ValueError(m), OTHER_MESSAGE, 500),
-        (lambda m: OperationalError(f"SELECT {m}", {"p": m}, Exception(m)), DATABASE_MESSAGE, 500),
+        (
+            lambda m: store.StoreError(f"the repository cannot be read ({m})"),
+            STORE_MESSAGE,
+            "store",
+        ),
+        (lambda m: ValueError(m), OTHER_MESSAGE, "other"),
+        (
+            lambda m: OperationalError(f"SELECT {m}", {"p": m}, Exception(m)),
+            DATABASE_MESSAGE,
+            "database",
+        ),
         (
             lambda m: ServiceError(LifecycleErrorCode.CONFLICT, store.LOCK_BUSY),
             store.LOCK_BUSY,
-            409,
+            "index-busy",
         ),
-        (lambda m: store.StoreError(store.HISTORY_REWRITTEN, fatal=True), REWRITTEN_MESSAGE, 409),
+        (
+            lambda m: store.StoreError(store.HISTORY_REWRITTEN, fatal=True),
+            REWRITTEN_MESSAGE,
+            "rewritten",
+        ),
     ],
 )
 def test_a_failing_index_sync_shows_its_class_and_none_of_its_text(
@@ -388,7 +404,7 @@ def test_a_failing_index_sync_shows_its_class_and_none_of_its_text(
     caplog: pytest.LogCaptureFixture,
     error: Any,
     message: str,
-    status: int,
+    key: str,
 ) -> None:
     marker = "marker" + secrets.token_hex(4) + "/" + str(ctx.world.repo.path)
 
@@ -397,12 +413,42 @@ def test_a_failing_index_sync_shows_its_class_and_none_of_its_text(
 
     monkeypatch.setattr(store, "sync", broken)
     caplog.set_level(logging.DEBUG)
-    response = ctx.post(INDEX)
-    assert response.status_code == status
-    assert message in response.text.replace("&#39;", "'")
-    assert marker not in response.text and marker not in caplog.text
-    assert marker.split("/")[0] not in response.text
+    location, page = ctx.answer(INDEX)
+    assert location == f"/admin/catalog?problem={key}"
+    assert message in page.replace("&#39;", "'")
+    assert marker not in page and marker not in caplog.text
+    assert marker.split("/")[0] not in page
     lines = [
         r.getMessage() for r in caplog.records if r.getMessage().startswith("catalog admin: index")
     ]
     assert len(lines) == 1 and "outcome=ok" not in lines[0]
+
+
+def test_an_index_sync_that_fails_after_the_wait_limit_is_shown_with_its_fixed_message(
+    ctx: Ctx, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    marker = "marker" + secrets.token_hex(4)
+    started, release = threading.Event(), threading.Event()
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        started.set()
+        assert release.wait(30), "the test never released the index sync"
+        raise store.StoreError(f"cannot read {marker}")
+
+    monkeypatch.setattr(store, "sync", broken)
+    monkeypatch.setattr(operations, "SYNC_WAIT_SECONDS", 0.3)
+    caplog.set_level(logging.DEBUG)
+    location, page = ctx.answer(INDEX)
+    assert location == "/admin/catalog?done=running" and started.is_set()
+    assert re.search(r"An index sync has been running since \d\d:\d\d UTC", page)
+    release.set()
+    deadline = time.monotonic() + 30
+    after = page
+    while time.monotonic() < deadline:
+        after = ctx.page()
+        if 'data-field="running" data-kind="index sync"' not in after:
+            break
+        time.sleep(0.05)
+    assert 'data-field="last-outcome" data-kind="index sync" data-outcome="store"' in after
+    assert STORE_MESSAGE in after.replace("&#39;", "'").replace("&#96;", "`")
+    assert marker not in after and marker not in caplog.text

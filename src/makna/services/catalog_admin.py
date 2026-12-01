@@ -27,16 +27,16 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import SecretStr
-from sqlalchemy import Engine, func, or_, select
+from sqlalchemy import Engine, func, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from makna.catalog.base import ConnectorError
-from makna.catalog.sync import SyncBusy
+from makna.catalog.sync import SYNC_LOCK_KEY, SyncBusy
 from makna.config import CatalogSettings, ConfigError, SensitivitySettings
 from makna.definitions.repo import GitRepo, RepoError, RepoMode
 from makna.index.tables import (
@@ -52,7 +52,6 @@ from makna.services.caller import Caller
 from makna.services.catalog_sync import (
     DefinitionsUnusable,
     build_connector,
-    definitions_source,
     sync_with,
 )
 from makna.services.errors import LifecycleErrorCode, ServiceError, ServiceErrorCode
@@ -64,11 +63,16 @@ RUNS_SHOWN = 10
 """Sync runs listed, newest first."""
 ISSUES_SHOWN = 200
 """Open reference issues listed (oldest first, as `makna catalog issues`); the total is counted."""
+ISSUE_TEXT_CLIP = 1000
+"""Characters of an issue's object id, part and message that the page shows; a longer text is cut
+and ends with `CLIPPED`. The reference check bounds the messages it makes now, but stored rows
+may hold older, longer ones, and an outside catalog chooses the names in them."""
+CLIPPED = " [clipped]"
 INTENTS_SHOWN = 50
 """Audit rows without a commit listed, newest first; the total is counted."""
 
 # The fixed texts. None of them holds a path, a URL, a catalog value, or the text of an error.
-ALREADY_RUNNING = "A sync is already running. Wait for it to finish, then reload this page."
+ALREADY_RUNNING = "A sync is already running here. Wait for it to finish."
 CATALOG_BUSY = "A catalog sync is already running."
 CONNECTOR_MESSAGE = (
     "The catalog source could not be reached, or it refused the request. "
@@ -96,6 +100,36 @@ PLAIN_MESSAGE = (
     "The definitions are not a repository of their own, so there is nothing to sync. "
     "Use `makna index build` after a change."
 )
+
+NO_REPOSITORY_MESSAGE = (
+    "No definitions repository is configured; run `makna catalog sync` on the server, which says "
+    "which definitions it checked."
+)
+SUCCESS_MESSAGE = "It finished without a problem."
+
+PROBLEMS: dict[str, tuple[ServiceErrorCode | LifecycleErrorCode, str]] = {
+    "running": (LifecycleErrorCode.CONFLICT, ALREADY_RUNNING),
+    "catalog-busy": (LifecycleErrorCode.CONFLICT, CATALOG_BUSY),
+    "index-busy": (LifecycleErrorCode.CONFLICT, store.LOCK_BUSY),
+    "connector": (ServiceErrorCode.INTERNAL, CONNECTOR_MESSAGE),
+    "config": (ServiceErrorCode.INTERNAL, CONFIG_MESSAGE),
+    "definitions": (LifecycleErrorCode.CONFLICT, DEFINITIONS_MESSAGE),
+    "rewritten": (LifecycleErrorCode.CONFLICT, REWRITTEN_MESSAGE),
+    "store": (LifecycleErrorCode.CONFLICT, STORE_MESSAGE),
+    "database": (ServiceErrorCode.INTERNAL, DATABASE_MESSAGE),
+    "other": (ServiceErrorCode.INTERNAL, OTHER_MESSAGE),
+    "plain": (LifecycleErrorCode.CONFLICT, PLAIN_MESSAGE),
+    "no-repository": (LifecycleErrorCode.CONFLICT, NO_REPOSITORY_MESSAGE),
+}
+"""Every way a button can be refused or a sync can fail, by a short key: the code and the one fixed
+text. The key is in `ServiceError.details["problem"]`, in the log line, and in the address the page
+redirects to (`?problem=<key>`), so a text never travels in an address."""
+
+
+def problem_error(key: str) -> ServiceError:
+    code, message = PROBLEMS[key]
+    return ServiceError(code, message, {"problem": key})
+
 
 CATALOG_SYNC = "catalog sync"
 INDEX_SYNC = "index sync"
@@ -194,6 +228,31 @@ class StoreStatus:
 
 
 @dataclass(frozen=True)
+class RunningView:
+    """A sync that is running in this process."""
+
+    kind: str
+    started_at: datetime
+    user_id: int | None
+
+
+@dataclass(frozen=True)
+class FinishedView:
+    """The last sync of a kind that ended in this process, whatever its outcome: `ok`, or the key
+    of the problem (`PROBLEMS`) with its fixed message."""
+
+    kind: str
+    outcome: str
+    message: str
+    finished_at: datetime
+    user_id: int | None
+
+    @property
+    def ok(self) -> bool:
+        return self.outcome == "ok"
+
+
+@dataclass(frozen=True)
 class CatalogOverview:
     source: str
     """`file` or `openmetadata`: what the Sync button reads (`[catalog] source`)."""
@@ -202,6 +261,13 @@ class CatalogOverview:
     issues: tuple[IssueView, ...]
     issues_total: int
     store: StoreStatus
+    running: tuple[RunningView, ...] = ()
+    """The syncs running in this process, now."""
+    last: tuple[FinishedView, ...] = ()
+    """The last finished sync of each kind in this process. Both are kept in memory, per server
+    process: another process, or a restart, shows none (WP-23 may move them to a table)."""
+    catalog_sync_elsewhere: bool = False
+    """True when the catalog sync's advisory lock is held and no sync of this process holds it."""
 
 
 @dataclass(frozen=True)
@@ -211,6 +277,10 @@ class SyncDone:
 
     kind: str
     changes: int
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= ISSUE_TEXT_CLIP else text[:ISSUE_TEXT_CLIP] + CLIPPED
 
 
 def _whole(value: object) -> int:
@@ -262,7 +332,7 @@ class _OneAtATime:
         cancelled, and the lock is free again before it is resolved, so a caller that has the
         result can start the next one at once."""
         if not self._lock.acquire(blocking=False):
-            raise ServiceError(LifecycleErrorCode.CONFLICT, ALREADY_RUNNING)
+            raise problem_error("running")
         future: Future[T] = Future()
         future.set_running_or_notify_cancel()
 
@@ -307,6 +377,9 @@ class CatalogAdmin:
         self._definitions_repo = definitions_repo
         self._config = config or CatalogSyncConfig()
         self._runner = _OneAtATime()
+        self._state = threading.Lock()
+        self._running: dict[str, RunningView] = {}
+        self._last: dict[str, FinishedView] = {}
 
     # --- the page ------------------------------------------------------------------------
 
@@ -367,23 +440,45 @@ class CatalogAdmin:
                 issues = tuple(
                     IssueView(
                         row.id,
-                        row.object_id,
-                        row.part,
+                        _clip(row.object_id),
+                        _clip(row.part),
                         row.code,
-                        row.message,
+                        _clip(row.message),
                         row.opened_at,
                         row.object_id in served,
                     )
                     for row in found
                 )
                 state = self._store_status(connection)
+                elsewhere = bool(
+                    connection.execute(
+                        text(
+                            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted "
+                            "AND database = (SELECT oid FROM pg_database "
+                            "WHERE datname = current_database()) "
+                            "AND ((classid::bigint << 32) | objid::bigint) = :key"
+                        ),
+                        {"key": SYNC_LOCK_KEY},
+                    ).scalar_one()
+                )
         except SQLAlchemyError as error:
             logger.error("catalog admin: the page cannot be read (%s)", type(error).__name__)
             raise ServiceError(
                 ServiceErrorCode.INTERNAL, "The catalog pages cannot be read."
             ) from None
+        with self._state:
+            running = tuple(self._running.values())
+            last = tuple(self._last.values())
         return CatalogOverview(
-            self._config.catalog.source, runs, runs_total, issues, issues_total, state
+            self._config.catalog.source,
+            runs,
+            runs_total,
+            issues,
+            issues_total,
+            state,
+            running,
+            last,
+            elsewhere and CATALOG_SYNC not in {r.kind for r in running},
         )
 
     def _store_status(self, connection: Any) -> StoreStatus:
@@ -454,10 +549,14 @@ class CatalogAdmin:
 
     def start_catalog_sync(self, caller: Caller) -> Future[SyncDone]:
         """Start a catalog sync from the configured source (`[catalog]`), with the reference check
-        against the definitions the application serves. `PERMISSION_DENIED` unless the caller may
-        manage; `CONFLICT` when a sync of this process is running. The future's error is a
-        `ServiceError` with a fixed message."""
+        against the configured definitions repository. `PERMISSION_DENIED` unless the caller may
+        manage; `CONFLICT` (problem `no-repository`) when no definitions repository is configured,
+        so a sync never reports success with the reference check skipped; `CONFLICT` (problem
+        `running`) when a sync of this process is running. The future's error is a `ServiceError`
+        with a fixed message and `details["problem"]`."""
         permissions.require(caller, permissions.Permission.MANAGE)
+        if not self._definitions_repo:
+            raise problem_error("no-repository")
         user = caller.user_id
         return self._runner.start(
             CATALOG_SYNC, lambda: self._timed(CATALOG_SYNC, user, self._catalog_sync)
@@ -465,29 +564,52 @@ class CatalogAdmin:
 
     def start_index_sync(self, caller: Caller) -> Future[SyncDone]:
         """Start `makna index sync` (never with `accept_rewritten_history`). Refused with
-        `CONFLICT` and a fixed message when the definitions are not a repository the application
-        writes; the same for a sync that is running."""
+        `CONFLICT` and a fixed message when no repository is configured (`no-repository`), when
+        the definitions are not a repository the application writes (`plain`), or when the
+        repository is broken (`definitions`); the same for a sync that is running."""
         permissions.require(caller, permissions.Permission.MANAGE)
+        if not self._definitions_repo:
+            raise problem_error("no-repository")
         try:
             mode = self._lifecycle.mode()
         except ServiceError:
-            raise ServiceError(LifecycleErrorCode.CONFLICT, DEFINITIONS_MESSAGE) from None
+            raise problem_error("definitions") from None
         if mode is not RepoMode.REPOSITORY:
-            raise ServiceError(LifecycleErrorCode.CONFLICT, PLAIN_MESSAGE, {"read_only": True})
+            raise problem_error("plain")
         user = caller.user_id
         return self._runner.start(
             INDEX_SYNC, lambda: self._timed(INDEX_SYNC, user, self._index_sync)
         )
 
     def _timed(self, kind: str, user: int | None, work: Callable[[], SyncDone]) -> SyncDone:
+        """Run `work`, keep its state for the page (running, then the outcome) and log one line.
+        Any exception, a `BaseException` included, is `error` in the log and `other` on the page."""
         started = time.monotonic()
+        begun = datetime.now(UTC)
+        with self._state:
+            self._running[kind] = RunningView(kind, begun, user)
         outcome = "ok"
+        failure: ServiceError | None = None
         try:
             return work()
         except _Failed as failed:
-            outcome = failed.outcome
-            raise failed.error from None
+            outcome = failed.key
+            failure = problem_error(failed.key)
+            raise failure from None
+        except BaseException:
+            outcome = "error"
+            failure = problem_error("other")
+            raise
         finally:
+            with self._state:
+                self._running.pop(kind, None)
+                self._last[kind] = FinishedView(
+                    kind,
+                    outcome,
+                    SUCCESS_MESSAGE if failure is None else failure.message,
+                    datetime.now(UTC),
+                    user,
+                )
             logger.info(
                 "catalog admin: %s: user=%s outcome=%s seconds=%.1f",
                 kind,
@@ -506,33 +628,38 @@ class CatalogAdmin:
                 config.catalog,
                 config.openmetadata_token,
             )
-            directory, configured = definitions_source(None, self._definitions_repo)
+            # Only the configured repository is read: never a directory of the working
+            # directory, so the reference check always runs against what the application serves.
             outcome = sync_with(
                 self._engine,
                 connector,
                 tag_map=config.tag_map,
-                directory=directory,
-                configured=configured,
+                directory=Path(self._definitions_repo or ""),
+                configured=True,
             )
+            if outcome.reference_check_skipped:  # pragma: no cover - not reachable from here
+                raise _Failed("definitions")
             return SyncDone(CATALOG_SYNC, outcome.result.summary.total_changes)
         except SyncBusy:
-            raise _Failed("busy", LifecycleErrorCode.CONFLICT, CATALOG_BUSY) from None
+            raise _Failed("catalog-busy") from None
         except ConfigError:
-            raise _Failed("config", ServiceErrorCode.INTERNAL, CONFIG_MESSAGE) from None
+            raise _Failed("config") from None
         except ConnectorError:
-            raise _Failed("connector", ServiceErrorCode.INTERNAL, CONNECTOR_MESSAGE) from None
+            raise _Failed("connector") from None
         except DefinitionsUnusable:
-            raise _Failed("definitions", LifecycleErrorCode.CONFLICT, DEFINITIONS_MESSAGE) from None
+            raise _Failed("definitions") from None
         except store.StoreError as error:
             if error.fatal and str(error) == store.HISTORY_REWRITTEN:
-                raise _Failed("rewritten", LifecycleErrorCode.CONFLICT, REWRITTEN_MESSAGE) from None
-            raise _Failed("store", LifecycleErrorCode.CONFLICT, STORE_MESSAGE) from None
+                raise _Failed("rewritten") from None
+            raise _Failed("store") from None
         except SQLAlchemyError:
-            raise _Failed("database", ServiceErrorCode.INTERNAL, DATABASE_MESSAGE) from None
+            raise _Failed("database") from None
+        except _Failed:
+            raise
         except Exception as error:
-            # Anything else, a ValueError from a file included: the class goes to the log below.
+            # Anything else, a ValueError from a file included: the class goes to the log.
             logger.error("catalog admin: the catalog sync failed (%s)", type(error).__name__)
-            raise _Failed("other", ServiceErrorCode.INTERNAL, OTHER_MESSAGE) from None
+            raise _Failed("other") from None
         finally:
             close = getattr(connector, "close", None)
             if callable(close):
@@ -541,45 +668,45 @@ class CatalogAdmin:
     def _index_sync(self) -> SyncDone:
         try:
             done = self._lifecycle.sync()
+            if done is None:
+                raise _Failed("plain")
+            result = done[1]
+            return SyncDone(
+                INDEX_SYNC, result.objects_added + result.objects_changed + result.objects_removed
+            )
+        except _Failed:
+            raise
         except ServiceError as error:
             if error.message == store.HISTORY_REWRITTEN:
-                raise _Failed("rewritten", LifecycleErrorCode.CONFLICT, REWRITTEN_MESSAGE) from None
+                raise _Failed("rewritten") from None
             if error.message == store.LOCK_BUSY:
-                raise _Failed("busy", LifecycleErrorCode.CONFLICT, store.LOCK_BUSY) from None
+                raise _Failed("index-busy") from None
             if error.details.get("unusable"):
-                raise _Failed(
-                    "definitions", LifecycleErrorCode.CONFLICT, DEFINITIONS_MESSAGE
-                ) from None
+                raise _Failed("definitions") from None
             if error.details.get("read_only"):
-                raise _Failed("plain", LifecycleErrorCode.CONFLICT, PLAIN_MESSAGE) from None
-            raise _Failed("store", LifecycleErrorCode.CONFLICT, STORE_MESSAGE) from None
+                raise _Failed("plain") from None
+            raise _Failed("store") from None
         except SQLAlchemyError:
-            raise _Failed("database", ServiceErrorCode.INTERNAL, DATABASE_MESSAGE) from None
+            raise _Failed("database") from None
         except Exception as error:
             logger.error("catalog admin: the index sync failed (%s)", type(error).__name__)
-            raise _Failed("other", ServiceErrorCode.INTERNAL, OTHER_MESSAGE) from None
-        if done is None:
-            raise _Failed("plain", LifecycleErrorCode.CONFLICT, PLAIN_MESSAGE)
-        result = done[1]
-        return SyncDone(
-            INDEX_SYNC, result.objects_added + result.objects_changed + result.objects_removed
-        )
+            raise _Failed("other") from None
 
 
 class _Failed(Exception):
-    """A sync failure with its outcome class and the `ServiceError` to show. Internal to this
-    module: `_timed` logs the class and raises the error."""
+    """A sync failure by the key of `PROBLEMS`. Internal to this module: `_timed` turns it into
+    the `ServiceError` of that key."""
 
-    def __init__(
-        self, outcome: str, code: ServiceErrorCode | LifecycleErrorCode, message: str
-    ) -> None:
-        super().__init__(outcome)
-        self.outcome = outcome
-        self.error = ServiceError(code, message)
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
 
 
 __all__ = [
     "ALREADY_RUNNING",
+    "PROBLEMS",
+    "FinishedView",
+    "RunningView",
     "CatalogAdmin",
     "CatalogOverview",
     "CatalogSyncConfig",

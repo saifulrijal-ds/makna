@@ -399,6 +399,11 @@ def _catalog_sync(source: str, file: Path | None, definitions: Path | None) -> i
         engine = make_engine(database_url_from_env())
         tag_map = load_tag_map()
         directory, configured = _definitions_source(definitions)
+        if directory is None:
+            print(
+                "makna catalog sync: no definitions directory, reference check skipped",
+                file=sys.stderr,
+            )
         outcome = sync_with(
             engine, connector, tag_map=tag_map, directory=directory, configured=configured
         )
@@ -417,11 +422,6 @@ def _catalog_sync(source: str, file: Path | None, definitions: Path | None) -> i
     finally:
         if isinstance(connector, OpenMetadataConnector):
             connector.close()
-    if outcome.reference_check_skipped:
-        print(
-            "makna catalog sync: no definitions directory, reference check skipped",
-            file=sys.stderr,
-        )
     for table in outcome.skipped_tables:
         print(
             f"makna catalog sync: skipped table {table!r} of OpenMetadata: "

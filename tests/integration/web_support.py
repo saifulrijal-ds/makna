@@ -134,3 +134,14 @@ def plant(client: TestClient, name: str, value: str) -> None:
     """Put a cookie into the client's jar as the browser would hold it for the application, so a
     cookie the application sets later replaces it instead of sitting beside it."""
     client.cookies.set(name, value, domain=f"{HOST}.local", path="/")
+
+
+def followed(client: Any, response: Any) -> tuple[str, Any]:
+    """The answer of a button of `/admin/catalog`: it must be a 303 back to the page (post,
+    redirect, get), so a reload repeats a GET. Returns the address and the page it leads to."""
+    assert response.status_code == 303, (response.status_code, response.text[:300])
+    location = response.headers["location"]
+    assert location.startswith("/admin/catalog?"), location
+    page = client.get(location)
+    assert page.status_code == 200
+    return location, page

@@ -66,17 +66,50 @@ class ToolCallPage:
     """The `before` value that gives the next, older page; None when this is the last one."""
 
 
+MAX_INDENT_DEPTH = 20
+"""Nesting deeper than this is shown compactly: the indentation of a deep value grows with its
+depth on every line, so an indented dump of a value nested a thousand deep would be millions of
+characters before it is cut."""
+
+
+def _depth(compact: str) -> int:
+    """The deepest bracket nesting of compact JSON text (brackets inside strings not counted)."""
+    deepest = depth = 0
+    in_string = escaped = False
+    for char in compact:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif char in "]}":
+            depth -= 1
+    return deepest
+
+
 def _block(value: Any) -> tuple[str, bool]:
-    """`value` as indented JSON, cut to `JSON_CLIP` characters; whether it was cut."""
+    """`value` as indented JSON, cut to `JSON_CLIP` characters; whether it was cut. The size is
+    checked on the compact form first, and a value that is large or deeply nested is shown
+    compactly, so nothing big is built only to be cut."""
     if value is None:
         return "", False
     try:
+        compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        if len(compact) > JSON_CLIP:
+            return compact[:JSON_CLIP], True
+        if _depth(compact) > MAX_INDENT_DEPTH:
+            return compact, False
         text = json.dumps(value, indent=2, ensure_ascii=False)
-    except (TypeError, ValueError):
+        return text[:JSON_CLIP], len(text) > JSON_CLIP
+    except (TypeError, ValueError, RecursionError):
         return "[the stored value cannot be shown]", False
-    if len(text) > JSON_CLIP:
-        return text[:JSON_CLIP], True
-    return text, False
 
 
 def read_tool_calls(

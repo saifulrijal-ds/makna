@@ -431,8 +431,9 @@ def test_a_sync_through_the_button_that_fixes_the_fixture_closes_the_issues(
 def test_the_buttons_write_no_audit_row(web_engine: Engine, app: Any) -> None:
     client = admin_client(web_engine, app)
     audit = count(web_engine, audit_event)
-    assert post(client, SYNC).status_code == 303
-    assert post(client, INDEX).status_code == 409  # a plain directory: nothing to sync
+    assert w.followed(client, post(client, SYNC))[0].endswith("done=catalog-synced")
+    # a plain directory: nothing to sync
+    assert w.followed(client, post(client, INDEX))[0].endswith("problem=plain")
     assert count(web_engine, audit_event) == audit
 
 
@@ -447,9 +448,9 @@ def test_in_a_plain_directory_there_is_no_index_sync_button_and_a_post_is_refuse
     assert 'data-field="index-sync"' not in page and 'data-field="no-index-sync"' in page
     assert "plain directory" in page and 'data-field="catalog-sync"' in page
     before = [count(web_engine, t) for t in (audit_event, index_state, sync_run)]
-    response = post(client, INDEX)
-    assert response.status_code == 409
-    assert PLAIN_MESSAGE in response.text.replace("&#39;", "'")
+    location, page = w.followed(client, post(client, INDEX))
+    assert location == "/admin/catalog?problem=plain"
+    assert PLAIN_MESSAGE in page.text.replace("&#39;", "'")
     assert [count(web_engine, t) for t in (audit_event, index_state, sync_run)] == before
 
 
@@ -464,7 +465,7 @@ def refused_with(
     web_engine: Engine,
     app: Any,
     message: str,
-    status: int,
+    key: str,
     marker: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -472,10 +473,12 @@ def refused_with(
     runs = run_count(web_engine)
     caplog.set_level(logging.DEBUG)
     response = post(client, SYNC)
-    assert response.status_code == status
-    assert message in response.text.replace("&#39;", "'")
-    assert marker not in response.text and marker not in caplog.text
-    assert 'role="alert"' in response.text and 'data-field="actions"' in response.text
+    assert response.status_code == 303 and marker not in response.headers["location"]
+    location, page = w.followed(client, response)
+    assert location == f"/admin/catalog?problem={key}"
+    assert message in page.text.replace("&#39;", "'")
+    assert marker not in page.text and marker not in caplog.text
+    assert 'role="alert"' in page.text and 'data-field="actions"' in page.text
     assert run_count(web_engine) == runs  # a failed sync leaves no run
     outcome = [
         r.getMessage()
@@ -492,7 +495,7 @@ def test_a_file_that_cannot_be_read_is_a_connector_failure_without_its_text_or_p
     live.write_text(f"format: makna-catalog/v1\nsecret: {marker}\n{{ broken", encoding="utf-8")
     app = make_app(web_engine, live)
     try:
-        refused_with(web_engine, app, CONNECTOR_MESSAGE, 500, marker, caplog)
+        refused_with(web_engine, app, CONNECTOR_MESSAGE, "connector", marker, caplog)
         assert str(live) not in caplog.text
     finally:
         app.state.services.dispose()
@@ -505,7 +508,7 @@ def test_a_missing_file_does_not_show_its_path(
     marker = "marker" + secrets.token_hex(4)
     app = make_app(web_engine, live, catalog=CatalogSettings(file=tmp_path / f"{marker}.yaml"))
     try:
-        refused_with(web_engine, app, CONNECTOR_MESSAGE, 500, marker, caplog)
+        refused_with(web_engine, app, CONNECTOR_MESSAGE, "connector", marker, caplog)
     finally:
         app.state.services.dispose()
 
@@ -524,7 +527,9 @@ def test_a_missing_token_or_section_is_a_setting_problem(
     ):
         app = make_app(web_engine, live, catalog=catalog)
         try:
-            refused_with(web_engine, app, CONFIG_MESSAGE, 500, "MAKNA_OPENMETADATA_TOKEN", caplog)
+            refused_with(
+                web_engine, app, CONFIG_MESSAGE, "config", "MAKNA_OPENMETADATA_TOKEN", caplog
+            )
         finally:
             app.state.services.dispose()
             caplog.clear()
@@ -536,12 +541,12 @@ def test_a_definitions_directory_that_is_gone_is_refused_without_its_path(
     marker = "marker" + secrets.token_hex(4)
     app = make_app(web_engine, live, definitions_repo=str(tmp_path / marker))
     try:
-        refused_with(web_engine, app, DEFINITIONS_MESSAGE, 409, marker, caplog)
+        refused_with(web_engine, app, DEFINITIONS_MESSAGE, "definitions", marker, caplog)
         client = admin_client(web_engine, app)
         page = client.get("/admin/catalog").text
         assert "cannot be used" in page and "never read as plain files" in page
         assert 'data-field="index-sync"' not in page
-        assert post(client, INDEX).status_code == 409
+        assert w.followed(client, post(client, INDEX))[0].endswith("problem=definitions")
     finally:
         app.state.services.dispose()
 
@@ -555,7 +560,7 @@ def test_a_database_error_is_shown_as_the_class_without_the_sql_or_its_parameter
         raise OperationalError(f"SELECT {marker}", {"p": marker}, Exception(marker))
 
     monkeypatch.setattr(admin_module, "sync_with", broken)
-    refused_with(web_engine, app, DATABASE_MESSAGE, 500, marker, caplog)
+    refused_with(web_engine, app, DATABASE_MESSAGE, "database", marker, caplog)
 
 
 def test_a_value_error_from_a_file_is_anything_else_and_not_an_uncaught_exception(
@@ -568,7 +573,7 @@ def test_a_value_error_from_a_file_is_anything_else_and_not_an_uncaught_exceptio
         yield  # pragma: no cover
 
     monkeypatch.setattr(FileConnector, "list_datasets", broken)
-    refused_with(web_engine, app, OTHER_MESSAGE, 500, marker, caplog)
+    refused_with(web_engine, app, OTHER_MESSAGE, "other", marker, caplog)
     assert any("ValueError" in r.getMessage() for r in caplog.records)  # the class is logged
 
 
@@ -578,11 +583,12 @@ def test_a_sync_that_another_process_runs_is_refused_by_the_database_lock(
     holder = web_engine.connect()
     try:
         holder.execute(text(f"SELECT pg_advisory_lock({SYNC_LOCK_KEY})"))
-        refused_with(web_engine, app, CATALOG_BUSY, 409, "marker", caplog)
+        refused_with(web_engine, app, CATALOG_BUSY, "catalog-busy", "marker", caplog)
     finally:
         holder.execute(text(f"SELECT pg_advisory_unlock({SYNC_LOCK_KEY})"))
         holder.close()
-    assert post(admin_client(web_engine, app), SYNC).status_code == 303  # free again
+    other = admin_client(web_engine, app)
+    assert w.followed(other, post(other, SYNC))[0].endswith("done=catalog-synced")  # free again
 
 
 # --- the time limit and one sync at a time -------------------------------------------------
@@ -607,16 +613,17 @@ def test_a_sync_that_takes_too_long_goes_on_and_a_second_click_is_refused_until_
     first = post(client, SYNC)
     assert time.monotonic() - begun < 10
     assert started.is_set()
-    assert first.status_code == 202
-    assert "still running" in first.text and "reload this page" in first.text
+    location, page = w.followed(client, first)
+    assert location == "/admin/catalog?done=running"
+    assert "still running" in page.text and "reload" not in page.text.lower().split("<main>")[1]
+    assert 'data-field="running"' in page.text and "has been running since" in page.text
     # While it runs, neither button starts another one, and nothing was started twice.
-    for path in (SYNC, INDEX):
-        second = post(client, path)
-        assert second.status_code == 409, path
-    assert "already running" in post(client, SYNC).text
+    again, shown = w.followed(client, post(client, SYNC))
+    assert again == "/admin/catalog?problem=running" and "already running" in shown.text
+    # (the index sync of a plain directory is refused for that reason first; the repository tests
+    # show it refused as running)
+    assert w.followed(client, post(client, INDEX))[0].endswith("problem=plain")
     assert run_count(web_engine) == runs
-    # The page can still be read while the sync runs.
-    assert client.get("/admin/catalog").status_code == 200
     release.set()
     deadline = time.monotonic() + 30
     while run_count(web_engine) == runs and time.monotonic() < deadline:
@@ -625,9 +632,9 @@ def test_a_sync_that_takes_too_long_goes_on_and_a_second_click_is_refused_until_
     monkeypatch.setattr(operations, "SYNC_WAIT_SECONDS", 30.0)
     monkeypatch.setattr(FileConnector, "list_datasets", original)
     for _ in range(100):  # the lock is free as soon as the sync ends
-        response = post(client, SYNC)
-        if response.status_code != 409:
+        location = w.followed(client, post(client, SYNC))[0]
+        if not location.endswith("problem=running"):
             break
         time.sleep(0.05)
-    assert response.status_code == 303
+    assert location.endswith("done=catalog-synced")
     assert run_count(web_engine) == runs + 2

@@ -221,3 +221,48 @@ def test_the_two_new_templates_use_no_unsafe_marks() -> None:
         text = (ROOT / "src" / "makna" / "web" / "templates" / name).read_text(encoding="utf-8")
         assert "|safe" not in text.replace(" ", "") and "Markup" not in text
         assert "<script" not in text and "onclick" not in text
+
+
+def test_the_lock_is_free_inside_a_callback_of_the_future_that_reports_the_result() -> None:
+    """Deterministic: a callback runs in the thread that sets the result, after the worker has
+    released the lock, so a start from inside it must work (and fail if the lock were released
+    after the result)."""
+    runner = _OneAtATime()
+    inner: list[Future[str]] = []
+    errors: list[BaseException] = []
+
+    def start_next(done: Future[str]) -> None:
+        try:
+            inner.append(runner.start("index sync", lambda: "second"))
+        except BaseException as error:
+            errors.append(error)
+
+    first = runner.start("catalog sync", lambda: "first")
+    first.add_done_callback(start_next)
+    assert first.result(5) == "first"
+    deadline = threading.Event()
+    deadline.wait(0.2)
+    assert not errors and inner and inner[0].result(5) == "second"
+
+
+def test_the_reference_names_of_a_catalog_are_bounded_where_the_message_is_made() -> None:
+    from makna.catalog.references import NAME_CLIP, NAMES_SHOWN, _names
+
+    names = [f"column_{i}_" + "z" * 500 for i in range(2000)]
+    text = _names(names)
+    assert text.count("...") == NAMES_SHOWN and text.endswith(f"and {2000 - NAMES_SHOWN} more")
+    assert len(text) < NAMES_SHOWN * (NAME_CLIP + 10) + 40
+    assert _names(["a", "b"]) == "a, b"
+    assert _names([]) == ""
+
+
+def test_a_deep_or_large_json_value_is_cut_before_an_indented_dump_is_built() -> None:
+    nested: object = "leaf"
+    for _ in range(2000):
+        nested = [nested]
+    text, clipped = reader._block(nested)
+    assert len(text) <= reader.JSON_CLIP + 10 and isinstance(clipped, bool)
+    big, was_cut = reader._block({"a": "q" * 10_000})
+    assert was_cut and len(big) == reader.JSON_CLIP
+    small, cut = reader._block({"a": [1, 2]})
+    assert not cut and small.startswith("{\n  ")

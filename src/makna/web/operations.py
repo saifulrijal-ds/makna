@@ -42,10 +42,12 @@ from makna.services.calllog import STATUSES, TOOLS
 from makna.services.catalog_admin import (
     INTENTS_SHOWN,
     ISSUES_SHOWN,
+    PROBLEMS,
     REWRITTEN_MESSAGE,
     RUNS_SHOWN,
     CatalogAdmin,
     CatalogOverview,
+    problem_error,
 )
 from makna.services.editing import is_object_id
 from makna.web.common import Problem, problem_of, run_in_thread, status_of, utc_text
@@ -62,8 +64,10 @@ NOTICES = {
     "index-synced": "The definitions were synced and the index was rebuilt.",
 }
 STILL_RUNNING = (
-    "The sync is still running. It goes on without this page; reload this page to see the result."
+    "The sync is still running. It goes on without this page; its state and, when it ends, "
+    "its result are shown below."
 )
+NOTICES["running"] = STILL_RUNNING
 _ID = re.compile(r"[0-9]{1,18}")
 
 logs_router = APIRouter()
@@ -161,7 +165,11 @@ async def tool_calls(
         if page is not None and page.older is not None
         else None
     )
-    return _state(request).pages.render(
+    pages = _state(request).pages
+    return await run_in_thread(
+        "tool calls",
+        "render",
+        pages.render,
         request.scope,
         "tool_calls.html",
         {
@@ -220,7 +228,11 @@ async def _catalog_page(
             }
             for issue in overview.issues
         ]
-    return _state(request).pages.render(
+    pages = _state(request).pages
+    return await run_in_thread(
+        "catalog",
+        "render",
+        pages.render,
         request.scope,
         "admin_catalog.html",
         {
@@ -244,15 +256,21 @@ async def _catalog_page(
             "issues_shown": ISSUES_SHOWN,
             "intents_shown": INTENTS_SHOWN,
             "rewritten_message": REWRITTEN_MESSAGE,
+            "no_repository_message": PROBLEMS["no-repository"][1],
+            "last": {item.kind: item for item in (overview.last if overview else ())},
+            "running": {item.kind: item for item in (overview.running if overview else ())},
         },
         status=shown_status,
     )
 
 
 @catalog_router.get("")
-async def catalog(request: Request, done: str = "") -> Response:
+async def catalog(request: Request, done: str = "", problem: str = "") -> Response:
+    """The page. `done` and `problem` are keys of fixed texts (an unknown one shows nothing): the
+    answer of every button is a redirect here, so a reload of the page repeats a GET."""
     context = _signed_in(request)
-    return await _catalog_page(request, context, notice=NOTICES.get(done))
+    shown = problem_of(problem_error(problem)) if problem in PROBLEMS else None
+    return await _catalog_page(request, context, problem=shown, notice=NOTICES.get(done))
 
 
 async def _wait(future: concurrent.futures.Future[Any]) -> bool:
@@ -263,29 +281,41 @@ async def _wait(future: concurrent.futures.Future[Any]) -> bool:
     return bool(done)
 
 
+def _back(**query: str) -> Response:
+    return RedirectResponse(f"/admin/catalog?{urlencode(query)}", status_code=303)
+
+
+def _key(error: BaseException) -> str:
+    """The key of the problem of a service error, `other` for anything else."""
+    if isinstance(error, ServiceError):
+        key = error.details.get("problem")
+        if isinstance(key, str) and key in PROBLEMS:
+            return key
+    return "other"
+
+
 async def _sync(request: Request, which: str, done: str) -> Response:
+    """Start a sync and wait for it. **Every answer is a 303** to `GET /admin/catalog` (post,
+    redirect, get): `?done=<key>` for a success and for "still running", `?problem=<key>` for a
+    refusal or a failure. A reload of the page that follows therefore repeats a GET, never the
+    POST that starts a sync."""
     context = _signed_in(request)
     admin = _admin(request)
     start = admin.start_catalog_sync if which == "catalog" else admin.start_index_sync
     try:
         future = await run_in_thread("catalog", f"start {which} sync", start, context.caller)
     except ServiceError as error:
-        return await _catalog_page(
-            request, context, problem=problem_of(error), status=status_of(error)
-        )
+        return _back(problem=_key(error))
     if not await _wait(future):
-        return await _catalog_page(request, context, notice=STILL_RUNNING, status=202)
+        return _back(done="running")
     failure = future.exception()
     if failure is None:
-        return RedirectResponse(f"/admin/catalog?done={done}", status_code=303)
-    if isinstance(failure, ServiceError):
-        return await _catalog_page(
-            request, context, problem=problem_of(failure), status=status_of(failure)
-        )
-    # The services raise only `ServiceError`; anything else is a mistake of ours. Its class is
-    # logged, never its text.
-    logger.error("web: %s sync ended with %s", which, type(failure).__name__)
-    raise HTTPException(status_code=500)
+        return _back(done=done)
+    if not isinstance(failure, ServiceError):
+        # The services raise only `ServiceError`; anything else is a mistake of ours. Its class
+        # is logged, never its text.
+        logger.error("web: %s sync ended with %s", which, type(failure).__name__)
+    return _back(problem=_key(failure))
 
 
 @catalog_router.post("/sync")

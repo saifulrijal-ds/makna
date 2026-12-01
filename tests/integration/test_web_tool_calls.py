@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import re
 import secrets
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from html import unescape
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, create_engine, func, insert, select, text
+from sqlalchemy import Engine, func, insert, select, text
 from sqlalchemy.engine import URL
 
 from makna.index import migrate
@@ -260,7 +261,7 @@ def test_stored_text_is_shown_as_text_clipped_and_with_hidden_characters_marked(
 ) -> None:
     attack = "</td></tr><script>alert(1)</script>\"'<img src=x onerror=alert(2)>"
     bidi, zero, nbsp = chr(0x202E), chr(0x200B), chr(0x00A0)
-    email = f'a"{secrets.token_hex(3)}<b>@demo.example'
+    email = f'a"{secrets.token_hex(3)}<b>' + chr(0x202E) + "@demo.example"
     user = accounts.create_user(web_engine, email, "N", "viewer", (), w.PASSWORD)
     token = accounts.create_token(web_engine, user.email, "tok</td><script>x</script>" + bidi)
     big = "z" * (JSON_CLIP + 500)
@@ -273,7 +274,7 @@ def test_stored_text_is_shown_as_text_clipped_and_with_hidden_characters_marked(
                 "token_id": token.id,
                 "error_code": "E</td><script>" + zero,
                 "request": {"query": attack + bidi + zero + nbsp},
-                "result": {"ids": [attack]},
+                "result": {"ids": [attack + bidi + zero]},
             },
             {"tool": "resolve", "request": {"question": big}},
             {"tool": "resolve", "request": {"question": "short"}},
@@ -289,6 +290,10 @@ def test_stored_text_is_shown_as_text_clipped_and_with_hidden_characters_marked(
         assert f"&lt;{mark}&gt;" in html, mark
     for char in (bidi, zero, nbsp):
         assert char not in html
+    # The email and the result block are made visible too.
+    assert html.count("&lt;U+202E&gt;") >= 4  # the request, the result, the email, the token
+    detail = detail_of(html, ids[0])
+    assert detail.count("<U+202E>") >= 2 and "<U+200B>" in detail  # request and result
     # A long request is cut at a fixed size and says so; a short one is not marked.
     big_block = detail_of(html, ids[1])
     assert 'data-field="request-clipped"' in big_block and "clipped" in big_block
@@ -296,23 +301,25 @@ def test_stored_text_is_shown_as_text_clipped_and_with_hidden_characters_marked(
     assert "request-clipped" not in detail_of(html, ids[2])
 
 
-def test_the_time_is_shown_in_utc_whatever_zone_the_database_session_uses(
-    web_engine: Engine, app: Any
+def test_the_time_is_shown_in_utc_when_the_database_session_is_not(
+    web_engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     moment = datetime(2026, 11, 21, 12, 47, 51, tzinfo=timezone(timedelta(hours=7)))
     (row_id,) = add_rows(web_engine, [{"at": moment, "tool": "resolve"}])
-    zoned = create_engine(web_engine.url, connect_args={"options": "-c timezone=Asia/Jakarta"})
+    monkeypatch.setenv("PGTZ", "Asia/Jakarta")  # libpq reads it for the application's connections
+    app = w.make_app(web_engine.url)
     try:
-        with zoned.connect() as connection:
+        with app.state.services._engine.connect() as connection:
             assert connection.execute(text("SHOW timezone")).scalar_one() == "Asia/Jakarta"
-            stored = connection.execute(
+            shown = connection.execute(
                 select(tool_call_log.c.at).where(tool_call_log.c.id == row_id)
             ).scalar_one()
-            assert stored.utcoffset() == timedelta(hours=7)
+            assert shown.utcoffset() == timedelta(hours=7)  # the session gives local time
+        page = approver(web_engine, app).get(f"/logs/tool-calls?size=1&before={row_id + 1}").text
     finally:
-        zoned.dispose()
-    page = approver(web_engine, app).get(f"/logs/tool-calls?size=1&before={row_id + 1}").text
-    assert "2026-11-21 05:47:51" in page and moment.astimezone(UTC).hour == 5
+        app.state.services.dispose()
+    assert "2026-11-21 05:47:51" in page and "12:47:51" not in page
+    assert moment.astimezone(UTC).hour == 5
 
 
 def test_reading_the_log_writes_no_row(web_engine: Engine, app: Any) -> None:
@@ -360,3 +367,17 @@ def test_migration_0003_adds_two_indexes_and_removes_them_again(
             ).scalars()
         )
     assert "ix_tool_call_log_tool_id" in plan
+
+
+def test_a_deeply_nested_request_is_shown_compactly_and_cheaply(
+    web_engine: Engine, app: Any
+) -> None:
+    nested: Any = "leaf"
+    for _ in range(400):
+        nested = [nested]
+    (row_id,) = add_rows(web_engine, [{"request": nested}])
+    began = time.monotonic()
+    response = approver(web_engine, app).get(f"/logs/tool-calls?size=1&before={row_id + 1}")
+    assert response.status_code == 200 and time.monotonic() - began < 5
+    assert len(response.text) < 60_000  # an indented dump would be about 160,000 characters
+    assert "leaf" in detail_of(response.text, row_id)

@@ -108,6 +108,20 @@ def _declared(entity: Entity, dimension: Dimension) -> str:
     return dimension.sensitivity or entity.sensitivity
 
 
+NAMES_SHOWN = 10
+NAME_CLIP = 64
+
+
+def _names(names: Iterable[str]) -> str:
+    """Catalog names for a message: at most `NAMES_SHOWN`, each cut to `NAME_CLIP` characters,
+    then "and N more". An outside catalog chooses these names (how many, how long), so a message
+    that listed them all could be megabytes long."""
+    listed = list(names)
+    shown = [n if len(n) <= NAME_CLIP else n[:NAME_CLIP] + "..." for n in listed[:NAMES_SHOWN]]
+    more = len(listed) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
 def _unreadable(what: str, error: ExpressionError) -> str:
     return f"{what}: its expression {error}, so the columns it reads cannot be checked"
 
@@ -138,7 +152,7 @@ def _key_findings(
     if not_keys:
         reasons.append(f"the catalog does not mark {', '.join(not_keys)} as a primary key column")
     if left_out:
-        reasons.append(f"the catalog also marks {', '.join(left_out)} as a primary key column")
+        reasons.append(f"the catalog also marks {_names(left_out)} as a primary key column")
     return [
         Finding(
             f"entity:{entity.name}",

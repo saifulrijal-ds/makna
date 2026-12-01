@@ -17,6 +17,9 @@
 <section data-field="actions">
   <h2>Sync</h2>
   <p>The catalog sync reads the configured source (<code>{{ overview.source | visible }}</code>, set in <code>config/makna.toml</code>; this page cannot change it) and checks the definitions against it. A sync can take minutes: this page waits for it for a short time and then says it is still running. Only one sync runs at a time.</p>
+  {% if overview.store.mode == "none" %}
+  <p role="alert" data-field="no-repository"><mark>{{ no_repository_message }}</mark></p>
+  {% else %}
   <form method="post" action="/admin/catalog/sync" class="sync-buttons" data-field="catalog-sync">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit">Run a catalog sync</button>
@@ -30,10 +33,24 @@
   {% else %}
   <p data-field="no-index-sync"><small>There is no index sync here: the definitions are not a repository that the application writes.</small></p>
   {% endif %}
+  {% endif %}
 </section>
 
 <section data-field="latest-run">
   <h2>Last sync run</h2>
+  <p><small>The two lines below are kept by this server process only: another process, or a restart, shows none.</small></p>
+  {% for kind, label in (("catalog sync", "catalog"), ("index sync", "index")) %}
+  {% if kind in running %}
+  <p data-field="running" data-kind="{{ kind }}"><mark>{{ "An" if label == "index" else "A" }} {{ label }} sync has been running since {{ running[kind].started_at.strftime("%H:%M") }} UTC</mark> (started by user {{ running[kind].user_id }}).</p>
+  {% endif %}
+  {% if kind in last %}
+  {% set item = last[kind] %}
+  <p data-field="last-outcome" data-kind="{{ kind }}" data-outcome="{{ item.outcome }}">The last {{ label }} sync started here {% if item.ok %}ended well{% else %}<mark>failed</mark>{% endif %} at {{ item.finished_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC (user {{ item.user_id }}): {{ item.message | visible }}</p>
+  {% endif %}
+  {% endfor %}
+  {% if overview.catalog_sync_elsewhere %}
+  <p data-field="elsewhere"><mark>A catalog sync is running in another process</mark> (its lock is held).</p>
+  {% endif %}
   {% if runs %}
   {% set run = runs[0].r %}
   {% set s = run.summary %}
