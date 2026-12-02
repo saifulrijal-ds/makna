@@ -22,6 +22,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from evals.agent import files
+
 RUN_SCHEMA = "makna-eval-agent-run/v1"
 ARMS = ("M", "R")
 MAX_PROBLEMS = 20
@@ -143,7 +145,7 @@ def check_conditions(records: Iterable[RunRecord]) -> None:
 def read_runs(path: Path) -> list[RunRecord]:
     """Read and validate a runs file. Raises `RunsFileError` (also for a file with no run)."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = files.read_bytes(path).decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise RunsFileError(f"cannot read {path}: {type(error).__name__}") from None
     records = parse_lines(text.splitlines())

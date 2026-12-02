@@ -37,7 +37,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from evals.agent import bootstrap
+from evals.agent import bootstrap, files
 from evals.agent.clearances import FILE_NAME, NONE, Clearances, load_clearances
 from evals.agent.golden import Golden
 from evals.agent.record import ARMS, RunRecord, RunsFileError, read_runs
@@ -605,8 +605,8 @@ def render_markdown(report: dict[str, Any]) -> str:
 def write_report(report: dict[str, Any], out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path, md_path = out_dir / "report.json", out_dir / "report.md"
-    json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    md_path.write_text(render_markdown(report), encoding="utf-8")
+    files.write_text_atomic(json_path, json.dumps(report, indent=2) + "\n")
+    files.write_text_atomic(md_path, render_markdown(report))
     return json_path, md_path
 
 

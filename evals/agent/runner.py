@@ -17,11 +17,11 @@ dropped (it is made again on resume) and every finished run stays in the file.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from evals.agent import files
 from evals.agent.conditions import Conditions, check_manifest
 from evals.agent.golden import Golden
 from evals.agent.loop import run_question
@@ -85,12 +85,13 @@ def valid_run_name(name: str) -> bool:
 def read_finished(runs_path: Path, conditions: Conditions) -> list[RunRecord]:
     """The finished runs of `runs_path`, after dropping a cut-off last line (the file is cut back
     to its last complete line). Raises `SetupError` for a file made under other conditions."""
+    files.check_not_link(runs_path)
     if not runs_path.exists():
         return []
-    data = runs_path.read_bytes()
-    if data and not data.endswith(b"\n"):
+    data = files.read_bytes(runs_path)
+    cut = bool(data) and not data.endswith(b"\n")
+    if cut:
         data = data[: data.rfind(b"\n") + 1]
-        runs_path.write_bytes(data)
     try:
         records = parse_lines(data.decode("utf-8").splitlines())
     except (RunsFileError, UnicodeDecodeError) as error:
@@ -111,14 +112,13 @@ def read_finished(runs_path: Path, conditions: Conditions) -> list[RunRecord]:
                 "the runs file was made with other tools or another golden set; a report never "
                 "mixes conditions. Use a new --run-name."
             )
+    if cut:  # only a file that has been validated is cut back to its last complete line
+        files.write_atomic(runs_path, data)
     return records
 
 
 def _append(path: Path, record: RunRecord) -> None:
-    with path.open("ab") as handle:
-        handle.write(dump_line(record).encode("utf-8") + b"\n")
-        handle.flush()
-        os.fsync(handle.fileno())
+    files.append_line(path, dump_line(record).encode("utf-8") + b"\n")
 
 
 def run_all(

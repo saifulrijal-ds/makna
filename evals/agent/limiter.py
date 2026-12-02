@@ -18,7 +18,6 @@ a fake clock and never sleep.
 from __future__ import annotations
 
 import json
-import os
 import random
 import time
 from collections import deque
@@ -26,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from evals.agent import files
 from evals.agent.model import DailyCapReached, SetupError
 
 MINUTE = 60.0
@@ -80,10 +80,11 @@ class RateLimiter:
 
     @staticmethod
     def _load(path: Path) -> list[float]:
+        files.check_not_link(path)
         if not path.exists():
             return []
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(files.read_bytes(path).decode("utf-8"))
             return [float(t) for t in data["requests"]]
         except (OSError, ValueError, KeyError, TypeError):
             # Forgetting the count would let a restart go past the cap, so it is not forgotten
@@ -95,9 +96,7 @@ class RateLimiter:
     def _save(self) -> None:
         if self._state_path is None:
             return
-        temporary = self._state_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"requests": self._day}), encoding="utf-8")
-        os.replace(temporary, self._state_path)
+        files.write_text_atomic(self._state_path, json.dumps({"requests": self._day}))
 
     def requests_today(self) -> int:
         """Requests counted in the last 24 hours."""

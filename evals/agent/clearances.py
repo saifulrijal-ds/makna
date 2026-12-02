@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from evals.agent import files
 from evals.agent.record import ARMS, RunsFileError
 
 if TYPE_CHECKING:
@@ -114,10 +115,13 @@ def parse_clearances(text: str) -> tuple[Clearance, ...]:
 
 def load_clearances(path: Path | None) -> tuple[Clearance, ...]:
     """The entries of `path`; none when there is no file. Raises `ClearanceError`."""
-    if path is None or not path.exists():
+    if path is None:
+        return ()
+    files.check_not_link(path)
+    if not path.exists():
         return ()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = files.read_bytes(path).decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise ClearanceError(f"cannot read {path.name}: {type(error).__name__}") from None
     return parse_clearances(text)

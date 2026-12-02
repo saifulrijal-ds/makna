@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from evals.agent import files
 from evals.agent.model import SetupError, ToolDecl
 from evals.agent.prompt import prompt_hash
 from evals.agent.record import conditions_hash
@@ -103,11 +104,12 @@ def check_manifest(run_dir: Path, conditions: Conditions) -> None:
     naming what differs (the model id, the prompt, the tools, the golden set, the settings)."""
     path = run_dir / FILE_NAME
     current = conditions.as_json()
+    files.check_not_link(path)
     if not path.exists():
-        path.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+        files.write_text_atomic(path, json.dumps(current, indent=2) + "\n")
         return
     try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
+        stored = json.loads(files.read_bytes(path).decode("utf-8"))
         if not isinstance(stored, dict):
             raise ValueError
     except (OSError, ValueError):

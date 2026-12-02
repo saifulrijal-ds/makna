@@ -39,6 +39,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from evals import compile_eval, gates, heldout_eval, report, resolver_eval, retrieval, tune
 from evals.agent.bootstrap import DEFAULT_SEED as DEFAULT_BOOTSTRAP_SEED
 from evals.agent.golden import load_golden
+from evals.agent.model import SetupError
 from evals.agent.record import RunsFileError
 from evals.agent.report import report_from_runs_file
 from evals.agent.scan import generated_scan
@@ -277,7 +278,7 @@ def agent_report_command(args: argparse.Namespace) -> int:
             seed=args.bootstrap_seed,
             clearances_path=Path(args.clearances) if args.clearances else None,
         )
-    except (RunsFileError, ValueError, OSError) as error:
+    except (RunsFileError, SetupError, ValueError, OSError) as error:
         print(f"makna-eval: cannot report: {error}", file=sys.stderr)
         return EXIT_SETUP
     gate = report["gate"]
