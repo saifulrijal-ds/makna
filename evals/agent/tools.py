@@ -196,7 +196,7 @@ class SqlTool:
             try:
                 statement = runnable_sql(sql, database)
             except sqlglot.errors.SqlglotError:
-                return error_result("the statement could not be read as PostgreSQL SQL")
+                statement = sql  # PostgreSQL then says what is wrong with it, as it would anyway
             cursor = connection.cursor()
             # prepare=True sends one prepared statement: the server refuses a second command
             cursor.execute(statement, prepare=True)
@@ -224,9 +224,14 @@ class SqlTool:
                 "row_count": shown,
                 "truncated": truncated,
             }
-            if truncated:
+            if truncated and shown:
                 body["note"] = (
                     f"more rows than the {shown} shown; add LIMIT or aggregate to see the rest"
+                )
+            elif truncated:
+                body["note"] = (
+                    f"one row is longer than {self._result_limit} characters; select fewer "
+                    "columns or shorten them (for example with left())"
                 )
             text = _dumps(body)
             if len(text) <= self._result_limit or shown == 0:

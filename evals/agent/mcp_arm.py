@@ -25,7 +25,7 @@ from typing import Any
 import httpx2
 from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
-from mcp_types import TextContent
+from mcp_types import CONNECTION_CLOSED, REQUEST_TIMEOUT, TextContent
 
 from evals.agent.model import HarnessError, SetupError, ToolDecl
 from evals.agent.tools import RUN_SQL, SqlTool, error_result
@@ -142,6 +142,8 @@ class McpSession:
                 client.call_tool(name, arguments), loop
             ).result(CALL_SECONDS + 10)
         except MCPError as error:
+            if error.code in (CONNECTION_CLOSED, REQUEST_TIMEOUT):
+                raise HarnessError("mcp_error") from None  # the server is gone or too slow
             # a refusal of the call itself (an unknown tool, arguments that do not fit): the model
             # reads it and tries again, as it does with a tool's own error
             return error_result(f"the call was refused: {error.error.message}")

@@ -1,0 +1,97 @@
+# The agent comparison (docs/EVALS.md section 5, EVL-4), quick mode, on manual trigger only.
+#
+# It sends the synthetic sample data and Makna's answers about it to an outside API (Google AI
+# Studio), so it never runs on a push or a pull request: a person starts it from the Actions tab.
+# Without the repository secret GEMINI_API_KEY the job ends green with a notice and runs nothing
+# else. The owner adds the secret; nothing here changes repository settings or secrets.
+#
+# Quick mode is 20 questions and one run per arm (40 runs). The full run (every golden question,
+# 3 runs per arm, which can take days under a free-tier rate limit) is started by hand with the
+# key in the environment, as docs/EVALS.md section 5.5 says.
+name: Agent eval (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  agent-eval:
+    name: Quick agent run
+    runs-on: ubuntu-latest
+    # Stack start about 5 minutes; the quick run makes about 250 model calls, and the conservative
+    # limit of evals/agent.toml is 5 requests a minute: about 50 minutes, with retries and a
+    # margin for a slower tier. A run that is cut by the daily cap exits 3 and fails the job.
+    timeout-minutes: 120
+    steps:
+      - name: Check that the key is configured
+        id: key
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Agent eval skipped::GEMINI_API_KEY is not configured; the agent eval was skipped"
+            echo "GEMINI_API_KEY is not configured; the agent eval was skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.key.outputs.configured == 'true'
+        uses: actions/checkout@v4
+      - if: steps.key.outputs.configured == 'true'
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+          python-version: "3.12"
+      - if: steps.key.outputs.configured == 'true'
+        run: uv sync --locked
+      - name: Generate a throwaway application secret
+        if: steps.key.outputs.configured == 'true'
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "MAKNA_SECRET_KEY=$key" >> "$GITHUB_ENV"
+      - name: Start the stack
+        if: steps.key.outputs.configured == 'true'
+        run: docker compose -f deploy/docker-compose.yml up -d --wait --wait-timeout 300
+      - name: Create the eval user and its token
+        if: steps.key.outputs.configured == 'true'
+        run: |
+          compose="docker compose -f deploy/docker-compose.yml exec -T app"
+          password=$(openssl rand -hex 16)
+          echo "::add-mask::$password"
+          printf '%s\n' "$password" | $compose makna user create \
+            --email agent-eval@eval.example --name "Agent eval" --role viewer --password-stdin
+          created=$($compose makna token create --user agent-eval@eval.example --name agent-eval)
+          token=$(printf '%s\n' "$created" | sed -n 's/^token: //p')
+          echo "::add-mask::$token"
+          test -n "$token"
+          echo "MAKNA_EVAL_TOKEN=$token" >> "$GITHUB_ENV"
+      - name: Quick agent run (20 questions, 1 run per arm)
+        if: steps.key.outputs.configured == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MAKNA_URL: http://localhost:8000
+          # Development default of the read-only role and the published port (deploy/README.md);
+          # it guards a throwaway database, not a secret.
+          MAKNA_ENGINE_URL: postgresql://lending_reader:makna_dev_reader@127.0.0.1:5432/lending
+        run: uv run python -m evals agent --quick --run-name "quick-${GITHUB_RUN_ID}"
+      - name: Show the report
+        if: always() && steps.key.outputs.configured == 'true'
+        run: |
+          report="evals/reports/agent/quick-${GITHUB_RUN_ID}/report.md"
+          if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload the run directory
+        if: always() && steps.key.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval-quick
+          path: evals/reports/agent/quick-${{ github.run_id }}
+          if-no-files-found: warn
+      - name: Show service logs
+        if: failure() && steps.key.outputs.configured == 'true'
+        run: docker compose -f deploy/docker-compose.yml logs --no-color
+      - name: Stop the stack
+        if: always() && steps.key.outputs.configured == 'true'
+        run: docker compose -f deploy/docker-compose.yml down -v
