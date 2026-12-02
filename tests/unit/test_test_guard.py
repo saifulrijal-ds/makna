@@ -1,0 +1,77 @@
+"""WP-22B safety review M4: the autouse guard of tests/conftest.py stops every HTTP client that is
+installed, whatever the spelling of the host, and removes the proxy variables."""
+
+from __future__ import annotations
+
+import os
+
+import httpx
+import httpx2
+import pytest
+
+from tests.conftest import PROXY_VARIABLES, is_gemini_host
+
+HOST = "generativelanguage.googleapis.com"
+URL = f"https://{HOST}/v1beta/models/x:generateContent"
+MESSAGE = "real Gemini API"
+
+
+def test_httpx_sync_and_async_are_stopped() -> None:
+    with pytest.raises(AssertionError, match=MESSAGE):
+        httpx.Client().post(URL)
+
+    async def go() -> None:
+        async with httpx.AsyncClient() as client:
+            await client.post(URL)
+
+    import asyncio
+
+    with pytest.raises(AssertionError, match=MESSAGE):
+        asyncio.run(go())
+
+
+def test_httpx2_the_client_of_the_mcp_sdk_is_stopped_sync_and_async() -> None:
+    with pytest.raises(AssertionError, match=MESSAGE):
+        httpx2.Client().post(URL)
+
+    async def go() -> None:
+        async with httpx2.AsyncClient() as client:
+            await client.post(URL)
+
+    import asyncio
+
+    with pytest.raises(AssertionError, match=MESSAGE):
+        asyncio.run(go())
+
+
+def test_requests_through_urllib3_is_stopped() -> None:
+    requests = pytest.importorskip("requests")
+    with pytest.raises(AssertionError, match=MESSAGE):
+        requests.post(URL, timeout=1)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://{HOST}./x",  # a trailing dot
+        f"https://{HOST.upper()}/x",
+        "https://GenerativeLanguage.googleapis.com./x",
+        f"http://{HOST}/x",
+    ],
+)
+def test_another_spelling_of_the_host_is_the_same_host(url: str) -> None:
+    assert is_gemini_host(httpx.URL(url).host)
+    with pytest.raises(AssertionError, match=MESSAGE):
+        httpx.Client().get(url)
+    with pytest.raises(AssertionError, match=MESSAGE):
+        httpx2.Client().get(url)
+
+
+def test_the_proxy_variables_are_gone_so_that_a_missed_client_cannot_use_the_key_proxy() -> None:
+    assert not [name for name in PROXY_VARIABLES if name in os.environ]
+
+
+def test_another_host_is_not_touched_by_the_guard() -> None:
+    assert not is_gemini_host("example.com") and not is_gemini_host("localhost")
+    with pytest.raises(httpx.ConnectError):  # a closed local port: a real attempt, no guard
+        httpx.Client(timeout=2).get("http://127.0.0.1:9/")

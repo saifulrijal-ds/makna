@@ -289,11 +289,13 @@ def agent_report_command(args: argparse.Namespace) -> int:
     except Exception as error:  # the last resort: the class only, never its text
         print(f"makna-eval: stopped by an unexpected {type(error).__name__}", file=sys.stderr)
         return EXIT_SETUP
-    gate = report["gate"]
-    state = "not stated" if not gate["stated"] else ("pass" if gate["passed"] else "fail")
-    print(f"mode: {report['mode']}; gate: {state}")
+    from evals.agent.command import gate_exit, gate_line
+
+    cleared = sum(report["exposures"][arm]["hits_cleared"] for arm in ("M", "R"))
+    print(f"makna-eval: {cleared} hits cleared by clearances.toml")
+    print(gate_line(report))
     print(f"makna-eval: wrote {md_path}")
-    return EXIT_GATE if gate["stated"] and not gate["passed"] else EXIT_PASS
+    return gate_exit(report)
 
 
 def agent_run_command(args: argparse.Namespace) -> int:

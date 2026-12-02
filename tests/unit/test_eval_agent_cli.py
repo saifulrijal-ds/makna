@@ -154,7 +154,8 @@ def test_agent_report_exits_2_for_a_clearance_that_fits_nothing_and_names_no_val
     _full_runs_file(runs, "no_governed_answer")
     (tmp_path / "clearances.toml").write_text(
         '[[clearance]]\nquestion = "G01"\narm = "M"\nrun = 0\nwhere = "reply"\n'
-        'column = "national_id"\ntoken = "123456"\nreason = "r"\ncleared_by = "p"\n'
+        'column = "national_id"\ntoken = "123456"\ndigest = "0123456789abcdef"\n'
+        'reason = "r"\ncleared_by = "p"\n'
     )
     assert cli.main(["agent-report", str(runs), "--scale", "0.05"]) == 2
     err = capsys.readouterr().err

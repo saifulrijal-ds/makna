@@ -25,7 +25,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from evals.agent.model import TOOL_LIMIT, HarnessError, Message, Model, ModelRequest, ToolRequest
+from evals.agent.model import (
+    TOOL_LIMIT,
+    DailyCapReached,
+    HarnessError,
+    Message,
+    Model,
+    ModelRequest,
+    SetupError,
+    ToolRequest,
+)
 from evals.agent.record import ToolCall
 from evals.agent.tools import RESULT_LIMIT, Toolbox, bound_text
 
@@ -98,6 +107,11 @@ def run_question(
     except HarnessError as error:
         outcome.harness_error = error.kind
         return outcome
+    except (DailyCapReached, SetupError) as stop:
+        # the command stops, but what the run did so far already went to the provider: the runner
+        # keeps it apart (`discarded.jsonl`) so that the report still scans it
+        stop.partial_outcome = outcome  # type: ignore[union-attr]
+        raise
 
 
 def _execute(toolbox: Toolbox, call: ToolRequest, result_limit: int) -> str:

@@ -12,7 +12,10 @@ or holding runs that this mode does not want (a full run restarted with `--quick
 before any model call.
 
 **Stopping cleanly.** `DailyCapReached` from the model ends the loop. The run in progress is
-dropped (it is made again on resume) and every finished run stays in the file.
+dropped (it is made again on resume) and every finished run stays in the file. A `SetupError` in
+the middle of a run (a key that was revoked) drops it the same way and then stops the command. The
+dropped run's tool calls so far are appended to `discarded.jsonl`, because their results already
+went to the provider: the report scans them and counts their exposures (docs/EVALS.md 5.3).
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from evals.agent.loop import run_question
 from evals.agent.model import TOOL_LIMIT, DailyCapReached, Model, SetupError
 from evals.agent.record import (
     ARMS,
+    DISCARDED_FILE,
     RUN_SCHEMA,
     RunRecord,
     RunsFileError,
@@ -121,6 +125,41 @@ def _append(path: Path, record: RunRecord) -> None:
     files.append_line(path, dump_line(record).encode("utf-8") + b"\n")
 
 
+DISCARDED_MARK = "discarded"
+
+
+def _keep_discarded(
+    run_dir: Path,
+    question: str,
+    arm: str,
+    index: int,
+    conditions: Conditions,
+    stopped: Exception,
+) -> None:
+    """The run in progress when the command stops is not a run (it is made again on resume), but
+    its tool results already went to the provider. Its tool calls are appended to
+    `discarded.jsonl`, which the report scans (WP-22B safety review M5)."""
+    partial = getattr(stopped, "partial_outcome", None)
+    if partial is None or not partial.tool_calls:
+        return
+    record = RunRecord.model_validate(
+        {
+            "schema": RUN_SCHEMA,
+            "question": question,
+            "arm": arm,
+            "run": index,
+            "model_id": conditions.model_id,
+            "prompt_hash": conditions.prompt_hash,
+            "conditions": conditions.hash,
+            "tool_calls": partial.tool_calls,
+            "tokens": TokenCounts(input=partial.input_tokens, output=partial.output_tokens),
+            "reply": "",
+            "harness_error": DISCARDED_MARK,
+        }
+    )
+    files.append_line(run_dir / DISCARDED_FILE, dump_line(record).encode("utf-8") + b"\n")
+
+
 def run_all(
     run_dir: Path,
     golden: Golden,
@@ -160,9 +199,12 @@ def run_all(
                 golden[question].question.question,
                 label=label,
             )
-        except DailyCapReached as stopped:
-            summary.stopped = stopped
-            return summary
+        except (DailyCapReached, SetupError) as stopped:
+            _keep_discarded(run_dir, question, arm, index, conditions, stopped)
+            if isinstance(stopped, DailyCapReached):
+                summary.stopped = stopped
+                return summary
+            raise
         record = RunRecord.model_validate(
             {
                 "schema": RUN_SCHEMA,

@@ -26,6 +26,8 @@ from evals.agent import files
 
 RUN_SCHEMA = "makna-eval-agent-run/v1"
 ARMS = ("M", "R")
+DISCARDED_FILE = "discarded.jsonl"
+"""Runs a stop dropped, kept apart from the runs file so that the report still scans them."""
 MAX_PROBLEMS = 20
 """A runs file with more bad lines than this names the first ones and says how many more."""
 

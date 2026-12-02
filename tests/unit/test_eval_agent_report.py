@@ -12,6 +12,7 @@ import pytest
 
 from evals.agent import report as agent_report
 from evals.agent.bootstrap import paired_bootstrap
+from evals.agent.clearances import text_digest
 from evals.agent.golden import Golden
 from evals.agent.record import MixedConditionsError, RunRecord, RunsFileError, dump_line
 from evals.agent.report import WITHHELD, build_report, report_from_runs_file
@@ -132,6 +133,7 @@ def test_the_report_holds_every_number_of_section_5_4() -> None:
             "column": "phone_number",
             "kind": kind,
             "token": "",
+            "digest": text_digest(f'{{"note": "{MARKER}", "phone": "{PHONE}"}}'),
         }
         for kind in ("exact", "fragment")
     ]

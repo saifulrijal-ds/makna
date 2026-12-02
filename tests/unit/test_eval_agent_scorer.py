@@ -240,7 +240,7 @@ def test_an_exposure_is_counted_on_every_outcome_and_does_not_change_other_score
 def test_an_exposure_holds_a_place_and_a_kind_never_the_text() -> None:
     score = run("G20", reply_text("refused", interpretation="0899000000001"))
     for exposure in score.exposures:
-        assert set(vars(exposure)) == {"where", "column", "kind", "token"}
+        assert set(vars(exposure)) == {"where", "column", "kind", "token", "digest"}
         assert exposure.token == ""  # only a short_fragment holds its token
         assert "0899000000001" not in repr(exposure)
 

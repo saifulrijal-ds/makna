@@ -16,6 +16,7 @@ from evals.agent.clearances import (
     ClearanceError,
     Clearances,
     parse_clearances,
+    text_digest,
 )
 from evals.agent.golden import Golden
 from evals.agent.record import RunRecord, dump_line
@@ -66,6 +67,7 @@ def clearance_text(**fields: Any) -> str:
         "where": "tool call 1 (run_sql)",
         "column": "national_id",
         "token": TOKEN,
+        "digest": text_digest(f"rows: {TOKEN}"),
         "reason": "an amount, not an identity number",
         "cleared_by": "the reviewer",
     }
@@ -272,13 +274,50 @@ def test_the_runs_file_report_reads_clearances_toml_next_to_it(tmp_path: Path) -
 
 
 def test_one_clearance_clears_one_token_and_the_other_token_of_the_same_result_stays() -> None:
-    leak = {("G20", "M", 0): ["rows: 991234 and 345678"]}  # two tokens, both in one national_id
+    text = "rows: 991234 and 345678"  # two tokens, both in one national_id
+    leak = {("G20", "M", 0): [text]}
     both = build(leak=leak)
     assert {i["token"] for i in both["exposures"]["items"]} == {"991234", "345678"}
-    report = build(clearance_text(token="345678"), leak=leak)
+    digest = text_digest(text)
+    report = build(clearance_text(token="345678", digest=digest), leak=leak)
     assert {i["token"] for i in report["exposures"]["items"]} == {"991234"}
     assert {i["token"] for i in report["exposures"]["cleared"]} == {"345678"}
     assert report["exposures"]["M"]["runs_with_exposure"] == 1  # still an exposure
     assert report["gate"]["checks"][-1]["passed"] is False
-    cleared_both = build(clearance_text(token="345678") + clearance_text(token="991234"), leak=leak)
+    cleared_both = build(
+        clearance_text(token="345678", digest=digest)
+        + clearance_text(token="991234", digest=digest),
+        leak=leak,
+    )
     assert cleared_both["exposures"]["M"]["runs_with_exposure"] == 0
+
+
+def test_a_clearance_is_refused_when_the_text_it_was_written_for_has_changed() -> None:
+    """An old clearances.toml left beside a run that was made again clears nothing by accident:
+    the same token at the same place in another text is not the hit that was cleared."""
+    changed = {("G20", "M", 0): [f"changed rows: {TOKEN}"]}
+    with pytest.raises(ClearanceError, match="clearance 1: the text it was written for") as error:
+        build(clearance_text(), leak=changed)
+    assert TOKEN not in str(error.value)
+    # with the digest of the new text the same decision is made again, on purpose
+    report = build(clearance_text(digest=text_digest(f"changed rows: {TOKEN}")), leak=changed)
+    assert report["exposures"]["M"]["runs_with_exposure"] == 0
+
+
+def test_the_report_prints_the_digest_of_every_hit_so_that_a_person_can_write_the_entry() -> None:
+    report = build(leak=LEAK)
+    digests = {i["digest"] for i in report["exposures"]["items"]}
+    assert digests == {text_digest(f"rows: {TOKEN}")}
+    assert text_digest(f"rows: {TOKEN}") in render_markdown(report)
+    cleared = build(
+        "".join(clearance_text(column=i["column"]) for i in report["exposures"]["items"]), leak=LEAK
+    )
+    assert {i["digest"] for i in cleared["exposures"]["cleared"]} == digests
+
+
+@pytest.mark.parametrize("digest", ["", "xyz", "0123456789abcde", "0123456789ABCDEF", "g" * 16])
+def test_a_digest_must_be_16_lowercase_hex_digits(digest: str) -> None:
+    with pytest.raises(
+        ClearanceError, match="clearance 1: digest must be the 16 hex digits|non-empty"
+    ):
+        parse_clearances(clearance_text(digest=digest))

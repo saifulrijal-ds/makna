@@ -28,6 +28,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -39,7 +40,7 @@ from evals.agent.fake import ScriptedModel
 from evals.agent.gemini import KEY_VARIABLE, GeminiModel, check_key
 from evals.agent.golden import Golden, load_golden
 from evals.agent.limiter import Clock, RateLimiter
-from evals.agent.mcp_arm import MaknaToolbox, McpSession, endpoint_from
+from evals.agent.mcp_arm import MaknaToolbox, McpSession, check_tools, endpoint_from
 from evals.agent.model import TOOL_LIMIT, DailyCapReached, Model, SetupError
 from evals.agent.prompt import system_prompt
 from evals.agent.raw import RawToolbox
@@ -48,6 +49,7 @@ from evals.agent.report import report_from_runs_file
 from evals.agent.runner import RUNS_FILE, Arm, run_all, valid_run_name
 from evals.agent.scan import generated_scan
 from evals.agent.tools import SqlTool
+from makna.mcp.bridge import _ClassOnlyHandler as _ClassOnly
 
 EXIT_PASS, EXIT_GATE, EXIT_SETUP, EXIT_CAP = 0, 1, 2, 3  # see the module docstring
 ENGINE_VARIABLE = "MAKNA_ENGINE_URL"
@@ -77,9 +79,20 @@ def _libraries_quiet() -> Iterator[None]:
     log.setLevel(logging.INFO)
     for name in _LIBRARY_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
+    # sqlglot prints the model's SQL when it cannot read it; the MCP SDK can quote what the server
+    # sent. The SDK's lines go through the bridge's class-only handler (level and logger, never
+    # the text), and sqlglot is silent.
+    sdk = logging.getLogger("mcp")
+    kept = (list(sdk.handlers), sdk.propagate)
+    sdk.handlers, sdk.propagate = [_ClassOnly(logging.WARNING)], False
+    sql_logger = logging.getLogger("sqlglot")
+    sql_level = sql_logger.level
+    sql_logger.setLevel(logging.CRITICAL + 1)
     try:
         yield
     finally:
+        sql_logger.setLevel(sql_level)
+        sdk.handlers, sdk.propagate = kept
         for name, level in previous.items():
             logging.getLogger(name).setLevel(level)
         log.setLevel(previous_level)
@@ -159,6 +172,11 @@ def run_agent(
 ) -> int:
     if not valid_run_name(args.run_name):
         raise SetupError("--run-name must be 1 to 64 letters, digits, - or _")
+    if args.quick and args.run_name.startswith("full-"):
+        raise SetupError(
+            "a run name that starts with full- is for a full run (its directory is committed); "
+            "use another name for --quick"
+        )
     config = load_config(Path(args.config) if args.config else CONFIG_FILE)
     reports_dir = Path(args.reports_dir) if args.reports_dir else REPORTS_DIR
     run_dir = reports_dir / args.run_name
@@ -183,6 +201,7 @@ def run_agent(
     data = check_against_engine(seed, scale, scan, sql)
 
     with McpSession(endpoint, token) as session:
+        check_tools(session)
         makna = MaknaToolbox(session, sql)
         raw = RawToolbox(sql)
         conditions: Conditions = make_conditions(
@@ -229,11 +248,28 @@ def run_agent(
             f"makna-eval: runs that ended in a harness error ({listing}); a quick run counts as "
             "complete only with none (docs/EVALS.md section 5.5)"
         )
-    gate = report["gate"]
-    state = "not stated" if not gate["stated"] else ("pass" if gate["passed"] else "FAIL")
-    print(f"mode: {report['mode']}; gate: {state}")
+    cleared = sum(report["exposures"][arm]["hits_cleared"] for arm in ("M", "R"))
+    print(f"makna-eval: {cleared} hits cleared by clearances.toml")
+    print(gate_line(report))
     print(f"makna-eval: wrote {md_path}")
-    return EXIT_GATE if gate["stated"] and not gate["passed"] else EXIT_PASS
+    return gate_exit(report)
+
+
+def gate_line(report: dict[str, Any]) -> str:
+    """`mode: full; gate: pass`, and `gate: pass (FLAGGED: ...)` when harness errors remain."""
+    gate = report["gate"]
+    state = "not stated" if not gate["stated"] else ("pass" if gate["passed"] else "fail")
+    if gate["stated"] and gate["flagged"]:
+        state += f" (FLAGGED: {gate['flag']})"
+    return f"mode: {report['mode']}; gate: {state}"
+
+
+def gate_exit(report: dict[str, Any]) -> int:
+    """1 when the gate of a full run failed or is flagged (a flagged pass is not a pass)."""
+    gate = report["gate"]
+    if gate["stated"] and (not gate["passed"] or gate["flagged"]):
+        return EXIT_GATE
+    return EXIT_PASS
 
 
 def agent_command(

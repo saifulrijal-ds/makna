@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,30 +20,71 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 GEMINI_HOST = "generativelanguage.googleapis.com"
+PROXY_VARIABLES = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+)
+
+
+def is_gemini_host(host: object) -> bool:
+    """The host as any spelling of it: case and a trailing dot do not make another host."""
+    return str(host).rstrip(".").lower() == GEMINI_HOST
 
 
 @pytest.fixture(autouse=True)
 def _never_call_the_real_gemini_api(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test of any tier calls the real model API (docs/EVALS.md section 5.5): an HTTP request
-    to the Gemini host through a real httpx transport fails the test. Mock transports never
-    reach a real one, so tests that use them are not touched."""
+    """No test of any tier calls the real model API (docs/EVALS.md section 5.5). A request to the
+    Gemini host through a real transport of httpx, httpx2 (the MCP SDK's client) or urllib3
+    (`requests`) fails the test, whatever the spelling of the host. The proxy variables are
+    removed too: in the build container a proxy adds the real key to such a request, so a client
+    that this guard missed must not be able to reach it. Mock transports never reach a real
+    transport, so tests that use them are not touched."""
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+    def refuse() -> None:
+        raise AssertionError("a test tried to call the real Gemini API")
+
     import httpx
+    import httpx2
+    import urllib3.connectionpool
 
-    real = httpx.HTTPTransport.handle_request
-    real_async = httpx.AsyncHTTPTransport.handle_async_request
+    for library in (httpx, httpx2):
+        for cls, method in (
+            (library.HTTPTransport, "handle_request"),
+            (library.AsyncHTTPTransport, "handle_async_request"),
+        ):
+            real = getattr(cls, method)
+            if method == "handle_request":
 
-    def guard(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
-        if request.url.host == GEMINI_HOST:
-            raise AssertionError("a test tried to call the real Gemini API")
-        return real(self, request)
+                def sync_guard(self: Any, request: Any, _real: Any = real) -> Any:
+                    if is_gemini_host(request.url.host):
+                        refuse()
+                    return _real(self, request)
 
-    async def guard_async(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
-        if request.url.host == GEMINI_HOST:
-            raise AssertionError("a test tried to call the real Gemini API")
-        return await real_async(self, request)
+                monkeypatch.setattr(cls, method, sync_guard)
+            else:
 
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", guard)
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", guard_async)
+                async def async_guard(self: Any, request: Any, _real: Any = real) -> Any:
+                    if is_gemini_host(request.url.host):
+                        refuse()
+                    return await _real(self, request)
+
+                monkeypatch.setattr(cls, method, async_guard)
+
+    pool = urllib3.connectionpool.HTTPConnectionPool
+    real_urlopen = pool.urlopen
+
+    def urlopen_guard(self: Any, *args: Any, **kwargs: Any) -> Any:
+        if is_gemini_host(self.host):
+            refuse()
+        return real_urlopen(self, *args, **kwargs)
+
+    monkeypatch.setattr(pool, "urlopen", urlopen_guard)
 
 
 @pytest.fixture(autouse=True, scope="session")

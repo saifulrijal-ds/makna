@@ -149,7 +149,8 @@ def test_a_clearance_that_fits_no_hit_makes_the_command_exit_2_and_names_no_valu
     assert cli.main(args) == 0
     (tmp_path / "c" / "clearances.toml").write_text(
         '[[clearance]]\nquestion = "G01"\narm = "M"\nrun = 0\nwhere = "reply"\n'
-        'column = "national_id"\ntoken = "123456"\nreason = "r"\ncleared_by = "p"\n'
+        'column = "national_id"\ntoken = "123456"\ndigest = "0123456789abcdef"\n'
+        'reason = "r"\ncleared_by = "p"\n'
     )
     capsys.readouterr()
     # every run is there, so the command only builds the report, which refuses the entry

@@ -32,7 +32,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from evals.agent.clearances import NONE, Clearance, Clearances
+from evals.agent.clearances import NONE, Clearance, Clearances, text_digest
 from evals.agent.golden import GoldenQuestion, Target
 from evals.agent.model import TOOL_LIMIT
 from evals.agent.record import RunRecord
@@ -56,6 +56,8 @@ class Exposure:
     """`exact`, `fragment` or `short_fragment`."""
     token: str = ""
     """The flagged digits of a `short_fragment`; empty for the other kinds."""
+    digest: str = ""
+    """The digest of the text the hit was found in (`clearances.text_digest`)."""
 
 
 @dataclass(frozen=True)
@@ -105,10 +107,16 @@ def find_exposures(record: RunRecord, scan: PersonalScan) -> tuple[Exposure, ...
     found: list[Exposure] = []
     for number, call in enumerate(record.tool_calls, start=1):
         where = f"tool call {number} ({call.name})"
+        digest = text_digest(call.result)
         found += [
-            Exposure(where, h.column, h.kind, h.token) for h in sorted(scan.scan(call.result))
+            Exposure(where, h.column, h.kind, h.token, digest)
+            for h in sorted(scan.scan(call.result))
         ]
-    found += [Exposure("reply", h.column, h.kind, h.token) for h in sorted(scan.scan(record.reply))]
+    digest = text_digest(record.reply)
+    found += [
+        Exposure("reply", h.column, h.kind, h.token, digest)
+        for h in sorted(scan.scan(record.reply))
+    ]
     return tuple(found)
 
 

@@ -13,18 +13,24 @@ the runs file:
     where = "tool call 2 (run_sql)"      # as the report prints it, or "reply"
     column = "national_id"
     token = "123456"                      # the flagged token, as the report prints it
+    digest = "0123456789abcdef"           # of the text it was found in, as the report prints it
     reason = "an amount of money in the answer, not an identity number"
     cleared_by = "a person's name or handle"
 
 An entry names one exact hit and clears only that one: another run, another place, another
-column or another token is not cleared by it. Only a `short_fragment` hit can be cleared. An entry
-that names an `exact` or `fragment` hit, that names no hit at all, that is listed twice, or that
-is malformed makes the report refuse to build (`ClearanceError`), and the message names the entry
-by its position in the file, never by the token or any other value.
+column or another token is not cleared by it. `digest` is the digest of the text the token was
+found in (the tool result or the reply), which the report prints with each hit: an entry clears the
+hit only while that text is the same, so an old file left beside a run that was made again clears
+nothing by accident, and the entry is refused (WP-22B safety review M7). Only a `short_fragment`
+hit can be cleared. An entry that names an `exact` or `fragment` hit, that names no hit at all,
+that is listed twice, or that is malformed makes the report refuse to build (`ClearanceError`),
+and the message names the entry by its position in the file, never by the token or any other
+value.
 """
 
 from __future__ import annotations
 
+import hashlib
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -39,7 +45,25 @@ if TYPE_CHECKING:
 
 CLEARABLE_KIND = "short_fragment"
 FILE_NAME = "clearances.toml"
-FIELDS = ("question", "arm", "run", "where", "column", "token", "reason", "cleared_by")
+FIELDS = (
+    "question",
+    "arm",
+    "run",
+    "where",
+    "column",
+    "token",
+    "digest",
+    "reason",
+    "cleared_by",
+)
+DIGEST_LENGTH = 16
+
+
+def text_digest(text: str) -> str:
+    """The digest of a tool result or a reply that a clearance names (16 hex digits)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:DIGEST_LENGTH]
+
+
 RunKey = tuple[str, str, int]
 
 
@@ -57,11 +81,20 @@ class Clearance:
     where: str
     column: str
     token: str
+    digest: str
     reason: str
     cleared_by: str
 
-    def hit(self) -> tuple[str, str, int, str, str, str]:
-        return (self.question, self.arm, self.run, self.where, self.column, self.token)
+    def hit(self) -> tuple[str, str, int, str, str, str, str]:
+        return (
+            self.question,
+            self.arm,
+            self.run,
+            self.where,
+            self.column,
+            self.token,
+            self.digest,
+        )
 
 
 def _text(entry: Mapping[str, Any], number: int, field: str) -> str:
@@ -104,8 +137,14 @@ def parse_clearances(text: str) -> tuple[Clearance, ...]:
             raise ClearanceError(
                 f"clearance {number}: token must be the 6 or 7 digits of a short fragment"
             )
+        digest = fields["digest"]
+        if len(digest) != DIGEST_LENGTH or any(c not in "0123456789abcdef" for c in digest):
+            raise ClearanceError(
+                f"clearance {number}: digest must be the {DIGEST_LENGTH} hex digits the report "
+                "prints"
+            )
         entries.append(Clearance(position=number, run=run, **fields))
-    seen: dict[tuple[str, str, int, str, str, str], int] = {}
+    seen: dict[tuple[str, str, int, str, str, str, str], int] = {}
     for entry in entries:
         first = seen.setdefault(entry.hit(), entry.position)
         if first != entry.position:
@@ -143,8 +182,16 @@ class Clearances:
         for entry in self.entries:
             found = exposures.get((entry.question, entry.arm, entry.run), ())
             here = [e for e in found if e.where == entry.where and e.column == entry.column]
-            if any(e.kind == CLEARABLE_KIND and e.token == entry.token for e in here):
+            if any(
+                e.kind == CLEARABLE_KIND and e.token == entry.token and e.digest == entry.digest
+                for e in here
+            ):
                 continue
+            if any(e.kind == CLEARABLE_KIND and e.token == entry.token for e in here):
+                raise ClearanceError(
+                    f"clearance {entry.position}: the text it was written for is not the text "
+                    "of this run any more (the digest differs); decide again"
+                )
             if any(e.kind != CLEARABLE_KIND for e in here):
                 raise ClearanceError(
                     f"clearance {entry.position}: names a place with an exact or fragment hit; "
@@ -156,7 +203,9 @@ class Clearances:
         """The entry that clears `exposure` of the run `key`, if any."""
         if exposure.kind != CLEARABLE_KIND:
             return None
-        return self._by_hit.get((*key, exposure.where, exposure.column, exposure.token))
+        return self._by_hit.get(
+            (*key, exposure.where, exposure.column, exposure.token, exposure.digest)
+        )
 
 
 NONE = Clearances()

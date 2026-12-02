@@ -52,6 +52,28 @@ def endpoint_from(environ: dict[str, str] | Any) -> tuple[str, str]:
         raise SetupError(text) from None
 
 
+EXPECTED_TOOLS = (
+    "makna_search",
+    "makna_get_definition",
+    "makna_list_related",
+    "makna_compile_query",
+)
+"""The four tools of arm M (DR-7). The harness refuses a server that lists any other set: a tool
+that is added or missing changes what the comparison measures."""
+
+
+def check_tools(session: McpSession) -> None:
+    """Raises `SetupError` unless the server lists exactly `EXPECTED_TOOLS` (names only)."""
+    listed = sorted(tool.name for tool in session.tools)
+    if listed != sorted(EXPECTED_TOOLS):
+        extra = sorted(set(listed) - set(EXPECTED_TOOLS))
+        missing = sorted(set(EXPECTED_TOOLS) - set(listed))
+        raise SetupError(
+            "the Makna server of MAKNA_URL does not list exactly the four Makna tools "
+            f"(unexpected: {', '.join(extra) or 'none'}; missing: {', '.join(missing) or 'none'})"
+        )
+
+
 class McpSession:
     """One MCP client session, kept open for the whole run."""
 
