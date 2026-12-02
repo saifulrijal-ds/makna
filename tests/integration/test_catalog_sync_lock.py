@@ -223,3 +223,57 @@ def test_the_catalog_lock_is_not_the_lock_of_the_definition_store(migrated_engin
     finally:
         holder.execute(text(f"SELECT pg_advisory_unlock({store.ADVISORY_LOCK_KEY})"))
         holder.close()
+
+
+# --- the lock and the write share one connection (fix round 2, N-1, N-5) -------------------
+
+
+def test_a_sync_whose_lock_connection_is_lost_fails_and_writes_nothing(
+    migrated_engine: Engine,
+) -> None:
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+
+    class Killing(FileConnector):
+        def list_datasets(self) -> Iterator[Any]:
+            with migrated_engine.connect() as other:
+                pids = (
+                    other.execute(
+                        text(
+                            "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted "
+                            "AND ((classid::bigint << 32) | objid::bigint) = :key"
+                        ),
+                        {"key": SYNC_LOCK_KEY},
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert len(pids) == 1
+                other.execute(text("SELECT pg_terminate_backend(:pid)"), {"pid": pids[0]})
+                other.commit()
+            return super().list_datasets()
+
+    with pytest.raises(SQLAlchemyError):
+        sync_catalog(migrated_engine, Killing(EXPORT), tag_map=TAG_MAP)
+    assert run_count(migrated_engine) == 0  # it did not write without its lock, nor say "synced"
+    assert sync_catalog(migrated_engine, FileConnector(EXPORT), tag_map=TAG_MAP).run_id
+
+
+def test_a_connection_whose_unlock_is_interrupted_does_not_go_back_to_the_pool_locked(
+    migrated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import makna.catalog.sync as sync_module
+
+    real = sync_module.func  # type: ignore[attr-defined]
+
+    class Interrupting:
+        def __getattr__(self, name: str) -> Any:
+            if name == "pg_advisory_unlock":
+                raise KeyboardInterrupt
+            return getattr(real, name)
+
+    monkeypatch.setattr(sync_module, "func", Interrupting())
+    with pytest.raises(KeyboardInterrupt):
+        sync_catalog(migrated_engine, FileConnector(EXPORT), tag_map=TAG_MAP)
+    monkeypatch.setattr(sync_module, "func", real)
+    assert sync_catalog(migrated_engine, FileConnector(EXPORT), tag_map=TAG_MAP).run_id

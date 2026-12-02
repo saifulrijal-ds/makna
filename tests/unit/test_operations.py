@@ -224,25 +224,34 @@ def test_the_two_new_templates_use_no_unsafe_marks() -> None:
 
 
 def test_the_lock_is_free_inside_a_callback_of_the_future_that_reports_the_result() -> None:
-    """Deterministic: a callback runs in the thread that sets the result, after the worker has
-    released the lock, so a start from inside it must work (and fail if the lock were released
-    after the result)."""
+    """Deterministic: the work waits until the callback is registered, so the callback runs in
+    the worker thread right after the result is set. The lock must already be free there (a
+    mutation that releases it after the result fails every time)."""
     runner = _OneAtATime()
-    inner: list[Future[str]] = []
-    errors: list[BaseException] = []
+    registered = threading.Event()
+    seen: dict[str, object] = {}
+    finished = threading.Event()
 
-    def start_next(done: Future[str]) -> None:
+    def work() -> str:
+        assert registered.wait(5)
+        return "first"
+
+    def callback(done: Future[str]) -> None:
+        seen["thread"] = threading.current_thread()
+        seen["locked"] = runner._lock.locked()
         try:
-            inner.append(runner.start("index sync", lambda: "second"))
-        except BaseException as error:
-            errors.append(error)
+            seen["next"] = runner.start("index sync", lambda: "second")
+        except ServiceError as error:
+            seen["error"] = error
+        finished.set()
 
-    first = runner.start("catalog sync", lambda: "first")
-    first.add_done_callback(start_next)
-    assert first.result(5) == "first"
-    deadline = threading.Event()
-    deadline.wait(0.2)
-    assert not errors and inner and inner[0].result(5) == "second"
+    first = runner.start("catalog sync", work)
+    first.add_done_callback(callback)
+    registered.set()
+    assert finished.wait(5)
+    assert seen["thread"] is not threading.main_thread()  # it ran in the worker
+    assert seen["locked"] is False and "error" not in seen
+    assert isinstance(seen["next"], Future) and seen["next"].result(5) == "second"
 
 
 def test_the_reference_names_of_a_catalog_are_bounded_where_the_message_is_made() -> None:

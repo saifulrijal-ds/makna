@@ -395,3 +395,54 @@ def test_a_failed_catalog_sync_leaves_the_log_line_with_its_class(
     ]
     assert len(lines) == 1 and "outcome=error" in lines[0] and "outcome=ok" not in lines[0]
     assert 'data-outcome="error"' in wait_until_idle(client)
+
+
+# --- fix round 2 ----------------------------------------------------------------------------
+
+
+def test_a_busy_refusal_does_not_replace_the_last_real_outcome(
+    web_engine: Engine, app: Any, live: Path
+) -> None:
+    client = admin_client(web_engine, app)
+    live.write_text("format: nonsense\n", encoding="utf-8")
+    assert w.followed(client, post(client, SYNC))[0].endswith("problem=connector")
+    holder = web_engine.connect()
+    try:
+        holder.execute(text(f"SELECT pg_advisory_lock({SYNC_LOCK_KEY})"))
+        location, page = w.followed(client, post(client, SYNC))
+        assert location.endswith("problem=catalog-busy")
+        assert "already running" in page.text
+        # The line of the last finished sync is still the connector failure.
+        assert 'data-field="last-outcome" data-kind="catalog sync" data-outcome="connector"' in (
+            page.text
+        )
+    finally:
+        holder.execute(text(f"SELECT pg_advisory_unlock({SYNC_LOCK_KEY})"))
+        holder.close()
+
+
+def test_the_catalog_and_the_tool_call_pages_are_rendered_off_the_event_loop(
+    web_engine: Engine, app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from makna.web.pages import Pages
+
+    original = Pages.render
+    seen: list[str] = []
+
+    def checked(self: Pages, scope: Any, template: str, *args: Any, **kwargs: Any) -> Any:
+        try:
+            asyncio.get_running_loop()
+            seen.append(f"{template}: on the loop")
+        except RuntimeError:
+            seen.append(f"{template}: off")
+        return original(self, scope, template, *args, **kwargs)
+
+    monkeypatch.setattr(Pages, "render", checked)
+    client = admin_client(web_engine, app)
+    seen.clear()  # the sign-in pages are not the subject
+    assert client.get("/admin/catalog").status_code == 200
+    assert client.get("/logs/tool-calls").status_code == 200
+    assert "admin_catalog.html: off" in seen and "tool_calls.html: off" in seen
+    assert not [item for item in seen if item.endswith("on the loop")]

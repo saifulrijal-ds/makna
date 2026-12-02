@@ -107,6 +107,10 @@ NO_REPOSITORY_MESSAGE = (
 )
 SUCCESS_MESSAGE = "It finished without a problem."
 
+REFUSALS = ("catalog-busy", "index-busy")
+"""Outcomes of a sync that was refused before it read or wrote anything: they are logged, and the
+redirect shows them, but they do not replace the last real outcome kept for the page."""
+
 PROBLEMS: dict[str, tuple[ServiceErrorCode | LifecycleErrorCode, str]] = {
     "running": (LifecycleErrorCode.CONFLICT, ALREADY_RUNNING),
     "catalog-busy": (LifecycleErrorCode.CONFLICT, CATALOG_BUSY),
@@ -603,13 +607,16 @@ class CatalogAdmin:
         finally:
             with self._state:
                 self._running.pop(kind, None)
-                self._last[kind] = FinishedView(
-                    kind,
-                    outcome,
-                    SUCCESS_MESSAGE if failure is None else failure.message,
-                    datetime.now(UTC),
-                    user,
-                )
+                if (
+                    outcome not in REFUSALS
+                ):  # a refusal that read nothing keeps the last real outcome
+                    self._last[kind] = FinishedView(
+                        kind,
+                        outcome,
+                        SUCCESS_MESSAGE if failure is None else failure.message,
+                        datetime.now(UTC),
+                        user,
+                    )
             logger.info(
                 "catalog admin: %s: user=%s outcome=%s seconds=%.1f",
                 kind,

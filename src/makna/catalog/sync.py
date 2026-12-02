@@ -32,7 +32,7 @@ from makna.model.definitions import Entity, GlossaryTerm
 from makna.model.sensitivity import derive_from_tags
 
 SYNC_LOCK_KEY = 0x4D414B4E41434154
-"""The key of the transaction-level advisory lock of a catalog sync (the bytes of `MAKNACAT`).
+"""The key of the session-level advisory lock of a catalog sync (the bytes of `MAKNACAT`).
 It is not the key of the definition store (`store.ADVISORY_LOCK_KEY`): a catalog sync and a
 definition change do not wait for each other."""
 BUSY_MESSAGE = "a catalog sync is already running"
@@ -312,16 +312,21 @@ def sync_catalog(
         f"definition file {path} is not valid; reference issues of {object_id} left unchanged"
         for object_id, path in unreadable.items()
     )
-    guard = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+    guard = engine.connect()
     try:
-        if not guard.execute(select(func.pg_try_advisory_lock(SYNC_LOCK_KEY))).scalar_one():
+        got = guard.execute(select(func.pg_try_advisory_lock(SYNC_LOCK_KEY))).scalar_one()
+        guard.commit()  # the session lock stays; no transaction is open while the source is read
+        if not got:
             raise SyncBusy
         try:
             connector.check()
             datasets = list(connector.list_datasets())
             terms = list(connector.list_glossary_terms())
+            # The copy is written on the connection that holds the lock: if that connection was
+            # lost while the source was read (for example by `idle_session_timeout`), the lock is
+            # gone and the write fails, so a sync never reports success without its lock.
             return _write(
-                engine,
+                guard,
                 connector,
                 datasets,
                 terms,
@@ -334,15 +339,20 @@ def sync_catalog(
             )
         finally:
             try:
+                guard.rollback()
                 guard.execute(select(func.pg_advisory_unlock(SYNC_LOCK_KEY)))
+                guard.commit()
             except Exception:
                 guard.invalidate()  # closing the real connection drops the lock
+            except BaseException:
+                guard.invalidate()  # never back to the pool still holding the lock
+                raise
     finally:
         guard.close()
 
 
 def _write(
-    engine: Engine,
+    connection: Connection,
     connector: CatalogConnector,
     datasets: list[CatalogDataset],
     terms: list[CatalogGlossaryTerm],
@@ -356,7 +366,7 @@ def _write(
     summary = SyncSummary()
     run_id: int | None = None
     started = datetime.now(UTC)
-    with engine.begin() as connection:
+    with connection.begin():
         source_id = connection.execute(
             select(catalog_source.c.id).where(catalog_source.c.name == connector.name)
         ).scalar_one_or_none()
