@@ -30,6 +30,9 @@ class EngineWorld:
     """The read-only role's URL: what `MAKNA_ENGINE_URL` is in a real run."""
     role: str
     database: str
+    password: str = ""
+    base: str = ""
+    """The URL of the cluster's maintenance database, as the test server gives it."""
 
 
 def _url(base: URL, database: str, user: str | None = None, password: str | None = None) -> str:
@@ -72,7 +75,12 @@ def engine_world(test_database_url: URL) -> Iterator[EngineWorld]:
                     )
                 )
         yield EngineWorld(
-            scratch, _url(test_database_url, database, role, password), role, database
+            scratch,
+            _url(test_database_url, database, role, password),
+            role,
+            database,
+            password,
+            admin,
         )
     finally:
         with psycopg.connect(admin, autocommit=True) as connection:
@@ -99,3 +107,32 @@ def row_counts(url: str) -> dict[str, int]:
             )
             for name in names
         }
+
+
+@contextmanager
+def extra_role(world: EngineWorld, grants: tuple[str, ...]) -> Iterator[str]:
+    """A second login role on the scratch database with the given statements run as the
+    superuser (`{role}` and `{db}` are replaced by quoted names); yields its URL, drops it."""
+    name = f"{world.role}_x{secrets.token_hex(3)}"
+    role, db = sql.Identifier(name), sql.Identifier(world.database)
+    with psycopg.connect(world.base, autocommit=True) as connection:
+        connection.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(role, sql.Literal(world.password))
+        )
+    try:
+        with psycopg.connect(world.admin_url, autocommit=True) as connection:
+            for statement in (
+                "ALTER ROLE {role} SET default_transaction_read_only = on",
+                "GRANT CONNECT ON DATABASE {db} TO {role}",
+                "GRANT USAGE ON SCHEMA core TO {role}",
+                "GRANT SELECT ON ALL TABLES IN SCHEMA core TO {role}",
+                *grants,
+            ):
+                connection.execute(sql.SQL(statement).format(role=role, db=db))
+        yield world.reader_url.replace(f"{world.role}:", f"{name}:", 1)
+    finally:
+        with psycopg.connect(world.admin_url, autocommit=True) as connection:
+            connection.execute(sql.SQL("DROP OWNED BY {}").format(role))
+            connection.execute(sql.SQL("DROP SCHEMA IF EXISTS side CASCADE"))
+        with psycopg.connect(world.base, autocommit=True) as connection:
+            connection.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(role))

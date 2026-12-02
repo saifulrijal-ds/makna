@@ -25,7 +25,7 @@ from evals.agent.tools import (
     SqlTool,
 )
 
-from .eval_agent_support import EngineWorld, engine_world, row_counts
+from .eval_agent_support import EngineWorld, engine_world, extra_role, row_counts
 
 
 @pytest.fixture(scope="module")
@@ -286,3 +286,143 @@ def test_a_database_without_the_sample_tables_or_one_that_cannot_be_reached_is_r
     gone = world.reader_url.replace(world.database, "makna_test_no_such_database")
     with pytest.raises(SetupError, match="cannot connect to the engine database"):
         SqlTool(gone).check_engine_role()
+
+
+# --- WP-22B safety review: memory, nesting, more roles (M1, M2, M9), and the re-review (R2, R3) ---
+
+
+def peak_memory_mb(world: EngineWorld, statement: str) -> tuple[int, str]:
+    """The peak resident memory of a fresh process that makes one `run_sql` call, and the start
+    of its result."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    code = (
+        "import os, resource\n"
+        "from evals.agent.tools import SqlTool\n"
+        "text = SqlTool(os.environ['URL']).run(os.environ['STATEMENT'])\n"
+        "peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024\n"
+        "print(peak, text[:120].replace(chr(10), ' '))\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(root), "URL": world.reader_url, "STATEMENT": statement}
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    peak, _, text = done.stdout.strip().partition(" ")
+    return int(peak), text
+
+
+MEMORY_BOUND_MB = 250
+"""Measured on the statements below: 41 MB for an idle process, 43 to 108 MB with a call. Before
+the bound was set on the server, a 200 MB value took 806 MB and 40 values of 20 MB took 2.7 GB."""
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT repeat('x', 200000000)",
+        "SELECT repeat('x', 20000000) FROM generate_series(1, 40)",
+        "SELECT g, repeat('y', 15000) FROM generate_series(1, 5000) AS g",
+    ],
+)
+def test_the_memory_of_a_call_is_bounded_whatever_a_value_holds(
+    world: EngineWorld, statement: str
+) -> None:
+    peak, text = peak_memory_mb(world, statement)
+    assert peak < MEMORY_BOUND_MB, (peak, text)
+    assert '"truncated":true' in text or '"rows"' in text
+
+
+def test_at_most_the_row_limit_plus_one_rows_are_fetched_and_each_is_cut_on_the_server(
+    world: EngineWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[int] = []
+    real = psycopg.ServerCursor.fetchmany
+
+    def spy(self: Any, size: int) -> Any:
+        asked.append(size)
+        rows = real(self, size)
+        assert len(rows) <= SQL_ROW_LIMIT + 1
+        assert all(len(row[0]) <= 20_001 for row in rows)  # the cut happened before the fetch
+        return rows
+
+    monkeypatch.setattr(psycopg.ServerCursor, "fetchmany", spy)
+    tool = SqlTool(world.reader_url)
+    body = result(tool.run("SELECT g, repeat('z', 50000) FROM generate_series(1, 3000) AS g"))
+    assert asked == [SQL_ROW_LIMIT + 1] and body["truncated"] is True
+
+
+def test_a_statement_nested_500_deep_is_run_and_does_not_crash_the_harness(
+    tool: SqlTool,
+) -> None:
+    deep = "SELECT " + "(" * 500 + "1" + ")" * 500
+    body = result(tool.run(deep))
+    assert body.get("rows") == [[1]] or "error" in body  # a result or the database's own error
+
+
+def test_a_trailing_semicolon_a_comment_and_duplicate_column_names_are_fine(
+    tool: SqlTool,
+) -> None:
+    assert result(tool.run("SELECT 1;"))["rows"] == [[1]]
+    assert result(tool.run("SELECT 1 -- a comment"))["rows"] == [[1]]
+    body = result(tool.run("SELECT 1, 2"))
+    assert body["columns"] == ["?column?", "?column?"] and body["rows"] == [[1, 2]]
+    assert result(tool.run("SELECT 1 AS a, 2 AS a"))["rows"] == [[1, 2]]
+
+
+def test_the_read_only_transaction_stops_a_side_effect_even_for_a_role_that_could_write(
+    world: EngineWorld,
+) -> None:
+    grants = ("GRANT INSERT, UPDATE, DELETE ON core.branches TO {role}",)
+    with extra_role(world, grants) as url:
+        tool = SqlTool(url)
+        before = row_counts(world.admin_url)
+        for statement in ("SELECT lo_create(0)", "SELECT * FROM core.branches FOR UPDATE"):
+            body = result(tool.run(statement))
+            assert "read-only transaction" in body["error"] and "rows" not in body, statement
+        assert row_counts(world.admin_url) == before
+        with psycopg.connect(world.admin_url) as connection:
+            count = connection.execute("SELECT count(*) FROM pg_largeobject_metadata").fetchone()
+        assert count == (0,)
+
+
+SIDE_TABLE = ("CREATE SCHEMA side", "CREATE TABLE side.t (x int)")
+
+
+@pytest.mark.parametrize(
+    ("grants", "message"),
+    [
+        (("CREATE SCHEMA side AUTHORIZATION {role}",), "can create objects"),
+        (
+            (
+                *SIDE_TABLE,
+                "GRANT USAGE ON SCHEMA side TO {role}",
+                "GRANT INSERT ON side.t TO {role}",
+            ),
+            "can write to 1 table",
+        ),
+        (("CREATE SCHEMA side", "GRANT CREATE ON SCHEMA side TO {role}"), "can create objects"),
+        (("GRANT CREATE ON DATABASE {db} TO {role}",), "can create objects"),
+        (("GRANT pg_read_all_stats TO {role}",), "member of pg_read_all_stats"),
+        (("GRANT pg_read_server_files TO {role}",), "member of pg_read_server_files"),
+        (("GRANT pg_write_server_files TO {role}",), "member of pg_write_server_files"),
+        (("GRANT pg_execute_server_program TO {role}",), "member of pg_execute_server_program"),
+        (("GRANT pg_signal_backend TO {role}",), "member of pg_signal_backend"),
+    ],
+)
+def test_the_start_check_refuses_privileges_anywhere_in_the_database_and_powerful_roles(
+    world: EngineWorld, grants: tuple[str, ...], message: str
+) -> None:
+    with extra_role(world, grants) as url:
+        with pytest.raises(SetupError, match=message) as error:
+            SqlTool(url).check_engine_role()
+        assert url not in str(error.value)

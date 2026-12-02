@@ -30,7 +30,6 @@ from decimal import Decimal
 from typing import Any, Protocol
 
 import psycopg
-import sqlglot
 
 from evals.agent.model import HarnessError, SetupError, ToolDecl
 from evals.sqlrun import runnable_sql
@@ -42,6 +41,15 @@ SQL_TIMEOUT_SECONDS = 15
 ERROR_LIMIT = 500
 CLIPPED = "\n[clipped: the result is longer than {limit} characters]"
 SCHEMA = "core"
+POWERFUL_ROLES = (
+    "pg_read_all_stats",
+    "pg_read_server_files",
+    "pg_write_server_files",
+    "pg_execute_server_program",
+    "pg_signal_backend",
+)
+"""Roles whose members can read other sessions' statements, read or write server files, run
+programs, or signal other sessions: the engine role must be none of them (WP-22B safety M9)."""
 
 
 def bound_text(text: str, limit: int = RESULT_LIMIT) -> str:
@@ -120,6 +128,12 @@ class SqlTool:
             self._url,
             autocommit=False,
             connect_timeout=10,
+            # a stalled network ends the call instead of hanging it (ignored on a socket)
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=3,
+            tcp_user_timeout=60_000,
             options=(
                 f"-c statement_timeout={self._timeout_ms} -c lock_timeout=5000 "
                 "-c idle_in_transaction_session_timeout=60000"
@@ -129,8 +143,10 @@ class SqlTool:
         return connection
 
     def check_engine_role(self) -> None:
-        """Raises `SetupError` unless the role can only read: not a superuser, no write privilege
-        on any table of schema core, no right to create in it, and a read-only transaction."""
+        """Raises `SetupError` unless the role can only read: not a superuser, no write or
+        CREATE privilege on anything in the database (any schema), no membership of a role that
+        reads server files or other sessions' statements or signals them, and a read-only
+        transaction. Also that the sample tables of schema core are there."""
         try:
             connection = self._connect()
         except psycopg.Error as error:
@@ -139,19 +155,32 @@ class SqlTool:
                 f"({type(error).__name__})"
             ) from None
         try:
-            row = connection.execute(
-                "SELECT rolsuper, has_schema_privilege(current_user, %s, 'CREATE') "
-                "FROM pg_roles WHERE rolname = current_user",
-                (SCHEMA,),
+            superuser = connection.execute(
+                "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"
             ).fetchone()
             writable = connection.execute(
                 "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-                "WHERE n.nspname = %s AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ("
+                "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                "AND n.nspname NOT LIKE 'pg\\_toast%' "
+                "AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND ("
                 "has_table_privilege(c.oid, 'INSERT') OR has_table_privilege(c.oid, 'UPDATE') "
                 "OR has_table_privilege(c.oid, 'DELETE') "
-                "OR has_table_privilege(c.oid, 'TRUNCATE'))",
-                (SCHEMA,),
+                "OR has_table_privilege(c.oid, 'TRUNCATE'))"
             ).fetchone()
+            creatable = connection.execute(
+                "SELECT count(*) FROM pg_namespace n "
+                "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                "AND n.nspname NOT LIKE 'pg\\_toast%' "
+                "AND has_schema_privilege(current_user, n.oid, 'CREATE')"
+            ).fetchone()
+            database_create = connection.execute(
+                "SELECT has_database_privilege(current_user, current_database(), 'CREATE')"
+            ).fetchone()
+            powerful = connection.execute(
+                "SELECT r FROM unnest(%s::text[]) AS r "
+                "WHERE pg_has_role(current_user, r, 'MEMBER')",
+                (list(POWERFUL_ROLES),),
+            ).fetchall()
             tables = connection.execute(
                 "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
                 "WHERE n.nspname = %s AND c.relkind = 'r'",
@@ -164,15 +193,18 @@ class SqlTool:
             ) from None
         finally:
             connection.close()
-        assert row is not None and writable is not None and tables is not None
-        assert read_only is not None
+        assert superuser is not None and writable is not None and creatable is not None
+        assert tables is not None and read_only is not None and database_create is not None
         problem = None
-        if row[0]:
+        if superuser[0]:
             problem = "is a superuser"
         elif writable[0]:
-            problem = f"can write to {writable[0]} table(s) of schema {SCHEMA}"
-        elif row[1]:
-            problem = f"can create objects in schema {SCHEMA}"
+            problem = f"can write to {writable[0]} table(s) of the database"
+        elif creatable[0] or database_create[0]:
+            problem = "can create objects in the database"
+        elif powerful:
+            names = ", ".join(sorted(row[0] for row in powerful))
+            problem = f"is a member of {names}"
         elif read_only[0] != "on":
             problem = "does not run in a read-only transaction"
         elif not tables[0]:
@@ -182,6 +214,22 @@ class SqlTool:
                 f"the engine role of MAKNA_ENGINE_URL {problem}; the agent comparison needs a "
                 "read-only role (the lending_reader role of the development stack)"
             )
+
+    def customer_national_ids(self) -> list[str]:
+        """Every `national_id` of `core.customers`, sorted: what the scan is checked against."""
+        try:
+            connection = self._connect()
+            try:
+                rows = connection.execute(
+                    'SELECT national_id FROM core.customers ORDER BY national_id COLLATE "C"'
+                ).fetchall()
+            finally:
+                connection.close()
+        except psycopg.Error as error:
+            raise SetupError(
+                f"cannot read core.customers of MAKNA_ENGINE_URL ({type(error).__name__})"
+            ) from None
+        return ["" if row[0] is None else str(row[0]) for row in rows]
 
     def run(self, sql: str) -> str:
         """The result text of one statement. Raises `HarnessError('sql_error')` only when the
@@ -196,16 +244,29 @@ class SqlTool:
             database = str(connection.execute("SELECT current_database()").fetchone()[0])  # type: ignore[index]
             try:
                 statement = runnable_sql(sql, database)
-            except sqlglot.errors.SqlglotError:
+            except Exception:  # sqlglot errors, and a RecursionError from deep nesting
                 statement = sql  # PostgreSQL then says what is wrong with it, as it would anyway
-            # A server-side (named) cursor: the rows stay on the server and at most
-            # `row_limit` + 1 of them are fetched, so a huge table cannot fill this process's
-            # memory. psycopg sends `DECLARE ... CURSOR FOR <statement>` as one prepared
-            # statement, which the server refuses to take with a second command; and only a query
-            # (SELECT, WITH, VALUES, TABLE) can be declared, which is all `run_sql` is for.
+            # Two server-side (named) cursors. The first only describes the result: psycopg sends
+            # `DECLARE ... CURSOR FOR <statement>` as one prepared statement, which the server
+            # refuses to take with a second command, and only a query (SELECT, WITH, VALUES,
+            # TABLE) can be declared. The second reads it as one JSON text for each row, cut on
+            # the server to `result_limit` characters (`left(row_to_json(...))`), so that at most
+            # `row_limit` + 1 rows of at most that size ever leave the server, whatever a value
+            # holds. The columns are renamed c0, c1, ... so that duplicate or missing names do
+            # not matter.
+            probe = connection.cursor(name="agent_describe")
+            probe.execute(statement)
+            columns = [column.name for column in probe.description or ()]
+            probe.close()
+            body = statement.rstrip()
+            while body.endswith(";"):
+                body = body[:-1].rstrip()
+            aliases = ", ".join(f"c{i}" for i in range(len(columns)))
             cursor = connection.cursor(name="agent_run_sql")
-            cursor.execute(statement)
-            columns = [column.name for column in cursor.description or ()]
+            cursor.execute(
+                f"SELECT left(row_to_json(q)::text, {self._result_limit + 1}) "
+                f"FROM (\n{body}\n) AS q({aliases})"
+            )
             fetched = cursor.fetchmany(self._row_limit + 1)
         except psycopg.Error as error:
             if error.sqlstate is None:
@@ -214,8 +275,13 @@ class SqlTool:
             return error_result(f"{type(error).__name__} (SQLSTATE {error.sqlstate}): {message}")
         finally:
             connection.close()  # rolls back; nothing was ever committed
+        rows: list[list[Any]] = []
         truncated = len(fetched) > self._row_limit
-        rows = [list(row) for row in fetched[: self._row_limit]]
+        for (text,) in fetched[: self._row_limit]:
+            if len(text) > self._result_limit:  # a row longer than the whole result may be
+                truncated = True
+                break
+            rows.append(list(json.loads(text).values()))
         return self._render(columns, rows, truncated)
 
     def _render(self, columns: list[str], rows: list[list[Any]], truncated: bool) -> str:
