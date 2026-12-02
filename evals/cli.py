@@ -38,6 +38,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from evals import compile_eval, gates, heldout_eval, report, resolver_eval, retrieval, tune
 from evals.agent.bootstrap import DEFAULT_SEED as DEFAULT_BOOTSTRAP_SEED
+from evals.agent.dataset import resolve_for_report, verify_stored_digest
 from evals.agent.golden import load_golden
 from evals.agent.model import SetupError
 from evals.agent.record import RunsFileError
@@ -269,7 +270,10 @@ def agent_report_command(args: argparse.Namespace) -> int:
     runs = Path(args.runs)
     try:
         golden = load_golden()
-        scan = generated_scan(DEFAULT_SEED if args.seed is None else args.seed, args.scale)
+        # the scan looks for the customers of the data the runs were made on (conditions.json)
+        seed, scale, data = resolve_for_report(runs, args.seed, args.scale, DEFAULT_SEED)
+        scan = generated_scan(seed, scale)
+        verify_stored_digest(data, scan)
         report, _, md_path = report_from_runs_file(
             runs,
             golden,
@@ -277,6 +281,7 @@ def agent_report_command(args: argparse.Namespace) -> int:
             out_dir=Path(args.out) if args.out else None,
             seed=args.bootstrap_seed,
             clearances_path=Path(args.clearances) if args.clearances else None,
+            data=data,
         )
     except (RunsFileError, SetupError, ValueError, OSError) as error:
         print(f"makna-eval: cannot report: {error}", file=sys.stderr)
@@ -344,7 +349,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="seed the sample data was generated with (default: the data generator's)",
     )
     scoring.add_argument(
-        "--scale", type=float, default=1.0, help="scale the sample data was generated with"
+        "--scale",
+        type=float,
+        help="scale the sample data was generated with (default 1.0; refused when it differs "
+        "from the scale recorded in conditions.json next to the runs file)",
     )
     scoring.add_argument(
         "--bootstrap-seed", type=int, default=DEFAULT_BOOTSTRAP_SEED, help="seed of the bootstrap"
@@ -386,7 +394,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="seed the sample data was generated with (default: the generator's)",
     )
     agent.add_argument(
-        "--scale", type=float, default=1.0, help="scale the sample data was generated with"
+        "--scale",
+        type=float,
+        help="scale the sample data was generated with (default 1.0; refused when it differs "
+        "from the scale recorded in conditions.json next to the runs file)",
     )
     agent.add_argument(
         "--bootstrap-seed", type=int, default=DEFAULT_BOOTSTRAP_SEED, help="seed of the bootstrap"

@@ -356,3 +356,42 @@ def test_a_server_that_refuses_the_token_is_a_setup_error_that_does_not_print_th
     err = capsys.readouterr().err
     assert "cannot use the Makna server" in err and "x" * 43 not in err
     assert not (tmp_path / "t" / RUNS_FILE).exists()
+
+
+# --- the scan must match the loaded data (WP-22B safety review I1) ---
+
+
+def test_a_scan_for_other_customers_is_refused_before_anything_runs_and_names_the_options(
+    tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the scratch database holds the customers of scale 0.05; the default scale is 1.0
+    assert (
+        cli.main(
+            ["agent", "--quick", "--run-name", "w", "--reports-dir", str(tmp_path)]
+            + ["--model", "fake"]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "--seed and --scale" in err and "national_id values" in err
+    assert not (tmp_path / "w").exists()  # no run, no manifest, nothing was started
+    assert cli.main(quick_args(tmp_path, "--model", "fake", "--seed", "1", name="w")) == 2
+    assert not (tmp_path / "w").exists()
+
+
+def test_the_run_records_the_data_the_scan_was_built_from_and_the_report_says_so(
+    tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(quick_args(tmp_path, "--model", "fake", name="d")) == 0
+    run_dir = tmp_path / "d"
+    data = json.loads((run_dir / "conditions.json").read_text())["data"]
+    assert (data["seed"], data["scale"], data["customers"]) == (20261111, SCALE, 300)
+    assert len(data["digest"]) == 32
+    report = json.loads((run_dir / "report.json").read_text())
+    assert report["data"] == {**data, "source": "conditions.json", "checked": True}
+    assert data["digest"] in (run_dir / "report.md").read_text()
+    # the same runs under another scale: the report refuses, and so does a restart of the command
+    capsys.readouterr()
+    assert cli.main(["agent-report", str(run_dir / "runs.jsonl"), "--scale", "1.0"]) == 2
+    assert "differs from the sample data" in capsys.readouterr().err
+    assert cli.main(quick_args(tmp_path, "--model", "fake", "--scale", "1.0", name="d")) == 2

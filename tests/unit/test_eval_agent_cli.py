@@ -23,7 +23,7 @@ def agent_parser() -> argparse.ArgumentParser:
 def test_the_agent_command_is_registered_and_is_not_part_of_all() -> None:
     assert "agent" in cli.COMMANDS and cli.COMMANDS["agent"] is not cli.COMMANDS["all"]
     args = cli.build_parser().parse_args(["agent", "--run-name", "t"])
-    assert (args.quick, args.model, args.run_name, args.scale) == (False, "gemini", "t", 1.0)
+    assert (args.quick, args.model, args.run_name, args.scale) == (False, "gemini", "t", None)
     quick = cli.build_parser().parse_args(
         ["agent", "--quick", "--run-name", "t", "--model", "fake"]
     )

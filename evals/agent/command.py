@@ -33,6 +33,7 @@ import httpx
 
 from evals.agent.conditions import Conditions, make_conditions
 from evals.agent.config import CONFIG_FILE, AgentConfig, load_config
+from evals.agent.dataset import check_against_engine, resolve_for_report
 from evals.agent.fake import MODEL_ID as FAKE_MODEL_ID
 from evals.agent.fake import ScriptedModel
 from evals.agent.gemini import KEY_VARIABLE, GeminiModel, check_key
@@ -175,7 +176,11 @@ def run_agent(
         raise SetupError(f"cannot load the golden set ({type(error).__name__})") from None
     from data.generator import DEFAULT_SEED  # `data/` is needed only here
 
-    scan = generated_scan(DEFAULT_SEED if args.seed is None else args.seed, args.scale)
+    seed = DEFAULT_SEED if args.seed is None else args.seed
+    scale = 1.0 if args.scale is None else args.scale
+    scan = generated_scan(seed, scale)
+    # before any model call: the scan must look for the customers that are in the database
+    data = check_against_engine(seed, scale, scan, sql)
 
     with McpSession(endpoint, token) as session:
         makna = MaknaToolbox(session, sql)
@@ -185,6 +190,7 @@ def run_agent(
             {"M": makna.declarations, "R": raw.declarations},
             makna.instructions,
             settings,
+            data=data,
         )
         arms = {
             "M": Arm(makna, system_prompt("M", server_instructions=makna.instructions)),
@@ -210,7 +216,10 @@ def run_agent(
         f"before; harness errors: {summary.harness_errors}; runs past the tool limit: "
         f"{summary.tool_limit_runs}"
     )
-    report, _, md_path = report_from_runs_file(runs_path, golden, scan, seed=args.bootstrap_seed)
+    _, _, report_data = resolve_for_report(runs_path, args.seed, args.scale, DEFAULT_SEED)
+    report, _, md_path = report_from_runs_file(
+        runs_path, golden, scan, seed=args.bootstrap_seed, data=report_data
+    )
     errors = Counter(
         r.harness_error for r in read_runs(runs_path) if r.harness_error not in ("", TOOL_LIMIT)
     )

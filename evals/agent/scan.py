@@ -216,6 +216,14 @@ class PersonalScan:
         return cached
 
 
+def digest_of_ids(ids: Iterable[str]) -> str:
+    """A digest of a set of `national_id` values, whatever their order (32 hex digits)."""
+    import hashlib
+
+    text = "\n".join(sorted(ids))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
 def personal_columns_of(table: Any) -> dict[str, list[str]]:
     """The values of the personal columns of a generated `customers` table (a pyarrow table, or
     anything with `column(name).to_pylist()`), as text. Which columns are personal is read from

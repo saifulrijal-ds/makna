@@ -60,6 +60,9 @@ class Conditions:
     tools_hash: str
     golden_hash: str
     settings: Mapping[str, Any]
+    data: Mapping[str, Any] | None = None
+    """The sample data the personal data scan was built from and checked against (seed, scale,
+    number of customers, digest of their `national_id` values; `dataset.py`)."""
 
     @property
     def hash(self) -> str:
@@ -77,6 +80,7 @@ class Conditions:
             "tools_hash": self.tools_hash,
             "golden_hash": self.golden_hash,
             "settings": dict(self.settings),
+            "data": dict(self.data) if self.data is not None else None,
             "conditions": self.hash,
         }
 
@@ -89,6 +93,7 @@ def make_conditions(
     *,
     prompt: str | None = None,
     golden: str | None = None,
+    data: Mapping[str, Any] | None = None,
 ) -> Conditions:
     return Conditions(
         model_id=model_id,
@@ -96,6 +101,7 @@ def make_conditions(
         tools_hash=tools_hash(declarations, server_instructions),
         golden_hash=golden or golden_hash(),
         settings=settings,
+        data=data,
     )
 
 
@@ -120,6 +126,7 @@ def check_manifest(run_dir: Path, conditions: Conditions) -> None:
         "tools_hash": "the tools",
         "golden_hash": "the golden set",
         "settings": "the generation settings",
+        "data": "the sample data (seed, scale)",
     }
     changed = [label for key, label in names.items() if stored.get(key) != current[key]]
     if changed:

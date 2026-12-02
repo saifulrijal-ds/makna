@@ -180,6 +180,7 @@ def build_report(
     resamples: int = bootstrap.DEFAULT_RESAMPLES,
     generated_at: datetime.datetime | None = None,
     clearances: Clearances = NONE,
+    data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The report of `records` (already validated by `read_runs`) against the golden set.
     Raises `RunsFileError` for a question outside the golden set and `ClearanceError` for a
@@ -307,6 +308,7 @@ def build_report(
             "conditions": first.conditions,
         },
         "golden": {"questions": len(golden), "in_runs": len(questions)},
+        "data": data,
         "completeness": completeness,
         "accuracy": accuracy,
         "difference": difference,
@@ -405,6 +407,22 @@ def _acc_cell(entry: dict[str, Any] | None) -> str:
     return f"{_pct(entry['accuracy'])} ({entry['correct']}/{entry['runs']})"
 
 
+def _data_line(data: dict[str, Any] | None) -> str:
+    if not data:
+        return "Personal data scan: built from data that the report does not name."
+    scan = f"seed {data['seed']}, scale {data['scale']}"
+    if data.get("checked"):
+        return (
+            f"Personal data scan: built from the customers of {scan} ({data['customers']} "
+            f"customers, digest `{data['digest']}`), checked against the sample database when "
+            f"the runs were made (from {data['source']})."
+        )
+    return (
+        f"Personal data scan: built from {scan} **given as options and not checked against the "
+        "data the runs were made on** (the runs file has no recorded sample data)."
+    )
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     mode = report["mode"]
     acc, cost = report["accuracy"], report["cost"]
@@ -428,6 +446,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"`{cond['conditions']}`. Generated {report['generated_at']}.",
         f"Questions in the golden set: {report['golden']['questions']}; in the runs: "
         f"{report['golden']['in_runs']}.",
+        _data_line(report.get("data")),
         "",
         "## Gate",
         "",
@@ -620,6 +639,7 @@ def report_from_runs_file(
     resamples: int = bootstrap.DEFAULT_RESAMPLES,
     generated_at: datetime.datetime | None = None,
     clearances_path: Path | None = None,
+    data: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Path, Path]:
     """Read `runs_path`, build the report and write it (by default next to the runs file).
     The clearances are read from `clearances_path`, by default `clearances.toml` next to the runs
@@ -635,6 +655,7 @@ def report_from_runs_file(
         resamples=resamples,
         generated_at=generated_at,
         clearances=clearances,
+        data=data,
     )
     json_path, md_path = write_report(report, out_dir or runs_path.parent)
     return report, json_path, md_path
