@@ -57,3 +57,37 @@ def test_the_command_module_docstring_names_the_settings_and_the_exit_codes() ->
     assert cli.__doc__ is not None
     for word in ("agent", "GEMINI_API_KEY", "MAKNA_EVAL_TOKEN", "MAKNA_ENGINE_URL", "daily"):
         assert word in cli.__doc__
+
+
+def test_git_keeps_quick_dry_and_test_runs_out_and_lets_a_full_run_in() -> None:
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = Path(__file__).resolve().parents[2]
+
+    def ignored(path: str) -> bool:
+        done = subprocess.run(
+            ["git", "check-ignore", "-q", path], cwd=root, capture_output=True, check=False
+        )
+        return done.returncode == 0
+
+    assert ignored("evals/reports/2026-12-02/report.md")  # the other evals
+    for path in (
+        "evals/reports/agent/quick-1/runs.jsonl",
+        "evals/reports/agent/dry/report.md",
+        "evals/reports/agent/t/runs.jsonl",
+        "evals/reports/agent/note.txt",
+    ):
+        assert ignored(path), path
+    for path in (
+        "evals/reports/agent/full-2026-12-10/runs.jsonl",
+        "evals/reports/agent/full-2026-12-10/report.md",
+        "evals/reports/agent/full-2026-12-10/report.json",
+        "evals/reports/agent/full-2026-12-10/conditions.json",
+        "evals/reports/agent/full-2026-12-10/clearances.toml",
+    ):
+        assert not ignored(path), path
+    assert ignored("evals/reports/agent/full-2026-12-10/limiter.json")  # the day counter

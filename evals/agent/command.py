@@ -25,7 +25,8 @@ import os
 import random
 import sys
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -55,17 +56,36 @@ RESUME_HINT = "uv run python -m evals agent --run-name {name}{quick}{model}"
 log = logging.getLogger("evals.agent")
 
 
-def _quiet_libraries() -> None:
-    """Send the harness's own warnings to standard error and keep the HTTP libraries at their
-    warnings: their info lines name URLs and are not wanted in a log."""
-    if not log.handlers:
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("makna-eval: %(message)s"))
-        log.addHandler(handler)
-        log.setLevel(logging.INFO)
-        log.propagate = False
-    for name in ("httpx", "httpcore", "httpx2", "httpcore2", "mcp"):
+class _Stderr(logging.Handler):
+    """The harness's own log lines (a retry, a wait) on standard error, as one line each: the
+    message only, never an exception, a traceback or an argument that was not already in the
+    message. It looks `sys.stderr` up when it prints, so it follows a redirected stream."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        print(f"makna-eval: {record.getMessage()}", file=sys.stderr)
+
+
+@contextmanager
+def _libraries_quiet() -> Iterator[None]:
+    """Keep the HTTP libraries at their warnings while the command runs (their info lines name
+    URLs and are not wanted in a log), and show the harness's own lines on standard error."""
+    handler = _Stderr()
+    log.addHandler(handler)
+    previous = {name: logging.getLogger(name).level for name in _LIBRARY_LOGGERS}
+    previous_level = log.level
+    log.setLevel(logging.INFO)
+    for name in _LIBRARY_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
+    try:
+        yield
+    finally:
+        for name, level in previous.items():
+            logging.getLogger(name).setLevel(level)
+        log.setLevel(previous_level)
+        log.removeHandler(handler)
+
+
+_LIBRARY_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "mcp")
 
 
 def _model(
@@ -81,7 +101,6 @@ def _model(
     if args.model == "fake":
         return ScriptedModel(), FAKE_MODEL_ID, {}
     key = check_key(env.get(KEY_VARIABLE))
-    run_dir.mkdir(parents=True, exist_ok=True)
     limiter = RateLimiter(config.limits, state_path=run_dir / "limiter.json", clock=clock)
     model = GeminiModel(
         model_id=config.model.id,
@@ -215,13 +234,13 @@ def agent_command(
 ) -> int:
     """The `agent` command. Prints for the operator and returns the exit code; a failure that
     stops it is one line naming the setting, never a value, a URL, or an exception's text."""
-    _quiet_libraries()
     env = os.environ if environ is None else environ
-    try:
-        return run_agent(args, env, transport=transport, clock=clock, rng=rng)
-    except SetupError as error:
-        print(f"makna-eval: cannot run: {error}", file=sys.stderr)
-        return EXIT_SETUP
-    except RunsFileError as error:
-        print(f"makna-eval: cannot report: {error}", file=sys.stderr)
-        return EXIT_SETUP
+    with _libraries_quiet():
+        try:
+            return run_agent(args, env, transport=transport, clock=clock, rng=rng)
+        except SetupError as error:
+            print(f"makna-eval: cannot run: {error}", file=sys.stderr)
+            return EXIT_SETUP
+        except RunsFileError as error:
+            print(f"makna-eval: cannot report: {error}", file=sys.stderr)
+            return EXIT_SETUP

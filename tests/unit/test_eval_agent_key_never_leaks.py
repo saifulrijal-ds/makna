@@ -217,6 +217,7 @@ def test_a_missing_engine_setting_names_the_variable_and_repeats_no_other_value(
     code = command.agent_command(args(tmp_path), environ=env)
     out = capsys.readouterr()
     assert code == 2 and "MAKNA_ENGINE_URL is not set" in out.err
+    assert not (tmp_path / "t").exists()
     assert FAKE_KEY not in out.err + out.out and "tok" not in out.err.replace("token", "")
 
 

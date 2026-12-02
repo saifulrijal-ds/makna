@@ -126,4 +126,4 @@ def test_the_default_directory_is_by_date_and_ignored_by_git() -> None:
     path = report.default_out_dir(datetime.date(2026, 11, 15))
     assert path.parts[-3:] == ("evals", "reports", "2026-11-15")
     ignore = (Path(__file__).resolve().parents[2] / ".gitignore").read_text().splitlines()
-    assert "evals/reports/" in ignore
+    assert "evals/reports/*" in ignore  # the rest of evals/reports/agent is in the test below
