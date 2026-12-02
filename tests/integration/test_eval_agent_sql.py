@@ -292,8 +292,9 @@ def test_a_database_without_the_sample_tables_or_one_that_cannot_be_reached_is_r
 
 
 def peak_memory_mb(world: EngineWorld, statement: str) -> tuple[int, str]:
-    """The peak resident memory of a fresh process that makes one `run_sql` call, and the start
-    of its result."""
+    """The growth of the peak resident memory of a fresh process (in MB) over one `run_sql` call,
+    and the start of its result. The growth, not the peak: a process started from a big one (a
+    test run) keeps the parent's peak."""
     import os
     import subprocess
     import sys
@@ -303,9 +304,13 @@ def peak_memory_mb(world: EngineWorld, statement: str) -> tuple[int, str]:
     code = (
         "import os, resource\n"
         "from evals.agent.tools import SqlTool\n"
-        "text = SqlTool(os.environ['URL']).run(os.environ['STATEMENT'])\n"
-        "peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024\n"
-        "print(peak, text[:120].replace(chr(10), ' '))\n"
+        "def mb():\n"
+        "    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024\n"
+        "tool = SqlTool(os.environ['URL'])\n"
+        "tool.run('SELECT 1')\n"  # imports and the first connection are in the baseline
+        "base = mb()\n"
+        "text = tool.run(os.environ['STATEMENT'])\n"
+        "print(mb() - base, text[:120].replace(chr(10), ' '))\n"
     )
     env = {**os.environ, "PYTHONPATH": str(root), "URL": world.reader_url, "STATEMENT": statement}
     done = subprocess.run(
@@ -321,9 +326,9 @@ def peak_memory_mb(world: EngineWorld, statement: str) -> tuple[int, str]:
     return int(peak), text
 
 
-MEMORY_BOUND_MB = 250
-"""Measured on the statements below: 41 MB for an idle process, 43 to 108 MB with a call. Before
-the bound was set on the server, a 200 MB value took 806 MB and 40 values of 20 MB took 2.7 GB."""
+MEMORY_BOUND_MB = 150
+"""Measured growth on the statements below: 2 to 67 MB. Before the bound was set on the server, a
+200 MB value took 765 MB and 40 values of 20 MB took 2.7 GB."""
 
 
 @pytest.mark.parametrize(
