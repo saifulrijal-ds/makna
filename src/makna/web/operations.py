@@ -13,7 +13,8 @@
   a time per process (a second click is refused with `?problem=running`), and the request waits
   for it at most `SYNC_WAIT_SECONDS`. Past that the answer is `?done=running`, which says the sync
   is still running, and the sync goes on; it is never stopped, and nothing is started twice for one
-  click. The form carries no source, path, or option: the source is `[catalog]` of the configuration.
+  click. The form carries no source, path, or option: the source is `[catalog]` of the
+  configuration.
 - **Every answer of a button is a 303** to `GET /admin/catalog` with a key of a fixed text, so a
   reload repeats a GET.
 - **Failures** are shown by class, with the fixed message of the service. No exception text, path,
