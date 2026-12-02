@@ -59,8 +59,10 @@ def test_a_six_digit_fragment_of_a_national_id_is_found(
     national_id = customers["national_id"][11]
     fragment = national_id[4:10]
     assert len(fragment) == 6
-    assert Hit("national_id", "short_fragment") in sample_scan.scan(f"id ends {fragment}")
-    assert Hit("national_id", "short_fragment") in sample_scan.scan(f"99********{national_id[-6:]}")
+    assert Hit("national_id", "short_fragment", fragment) in sample_scan.scan(f"id ends {fragment}")
+    assert Hit("national_id", "short_fragment", national_id[-6:]) in sample_scan.scan(
+        f"99********{national_id[-6:]}"
+    )
     assert Hit("national_id", "fragment") in sample_scan.scan(f"{national_id[:8]}******")
 
 
@@ -68,8 +70,8 @@ def test_five_digits_are_not_a_fragment_and_the_shared_phone_prefix_is_not_eithe
     scan = small_scan()
     assert scan.scan("99123 and 12345") == set()
     assert scan.scan("000001") == {
-        Hit("phone_number", "short_fragment"),
-        Hit("national_id", "short_fragment"),
+        Hit("phone_number", "short_fragment", "000001"),
+        Hit("national_id", "short_fragment", "000001"),
     }
     assert scan.scan("0899000") == set()  # every phone number starts so
 
@@ -80,7 +82,7 @@ def test_a_masked_phone_number_keeps_its_distinctive_digits() -> None:
     )
     assert scan.scan("0899000*****") == set()
     assert Hit("phone_number", "fragment") in scan.scan("0899000000123")  # exact too
-    assert Hit("phone_number", "short_fragment") in scan.scan("+*********000123")
+    assert Hit("phone_number", "short_fragment", "000123") in scan.scan("+*********000123")
 
 
 def test_digits_of_a_decimal_number_are_not_a_fragment() -> None:
@@ -89,8 +91,8 @@ def test_digits_of_a_decimal_number_are_not_a_fragment() -> None:
     assert scan.scan("912345.50") == set()
     assert scan.scan("1234567.912345 and 912345.5") == set()
     # the same digits as their own token are
-    assert Hit("national_id", "short_fragment") in scan.scan("value 912345 here")
-    assert Hit("national_id", "short_fragment") in scan.scan("value 912345.")
+    assert Hit("national_id", "short_fragment", "912345") in scan.scan("value 912345 here")
+    assert Hit("national_id", "short_fragment", "912345") in scan.scan("value 912345.")
 
 
 def test_a_number_written_in_the_question_is_not_an_exposure(sample_scan: PersonalScan) -> None:
@@ -100,7 +102,7 @@ def test_a_number_written_in_the_question_is_not_an_exposure(sample_scan: Person
 
 def test_the_report_shape_holds_no_text() -> None:
     hit = next(iter(small_scan().scan("alpha beta")))
-    assert set(vars(hit)) == {"column", "kind"}
+    assert set(vars(hit)) == {"column", "kind", "token"} and hit.token == ""
 
 
 def test_columns_must_line_up() -> None:
@@ -227,7 +229,7 @@ def test_what_the_scan_does_not_match() -> None:
 def test_a_plain_6_or_7_digit_run_is_a_short_fragment_and_longer_ones_are_fragments() -> None:
     scan = small_scan()
     assert scan.scan("990000") == set() and scan.scan("9912345") == {
-        Hit("national_id", "short_fragment")
+        Hit("national_id", "short_fragment", "9912345")
     }
     assert scan.scan("99123456") == {Hit("national_id", "fragment")}
     assert scan.scan("9912 3456") == {Hit("national_id", "fragment")}  # joined: 8 digits
@@ -238,3 +240,19 @@ def test_an_iso_date_is_not_a_joined_number_but_the_same_digits_spaced_are() -> 
     assert scan.scan("from 2026-06-01 to 2026-06-30") == set()
     assert scan.scan("2026 06 01") == {Hit("national_id", "fragment")}
     assert scan.scan("2026.06.01") == {Hit("national_id", "fragment")}
+
+
+def test_only_a_short_fragment_hit_holds_text_and_it_is_the_flagged_token_alone() -> None:
+    scan = small_scan()
+    (short,) = scan.scan("my number is 9912345 ok")
+    assert (short.kind, short.token) == ("short_fragment", "9912345")
+    # a customer's whole value never appears in a hit
+    assert all("9912345678000001" not in repr(h) for h in scan.scan("9912345 9912345678000001"))
+    for text in ("9912345678000001", "9912 3456", "Alpha Beta", "alpha.beta1@example.com"):
+        assert {h.token for h in scan.scan(text)} == {""}, text
+
+
+def test_two_different_short_tokens_are_two_hits() -> None:
+    scan = small_scan()
+    hits = scan.scan("9912345 and 9987654")
+    assert {h.token for h in hits} == {"9912345", "9987654"}

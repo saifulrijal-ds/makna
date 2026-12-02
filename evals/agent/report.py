@@ -15,8 +15,16 @@ Only a `full` report states the MVP gate result. A `quick` or `partial` report i
 states no gate result, and says why; its numbers are shown but decide nothing.
 
 **No personal values.** The report names an exposure by run, place, column and kind; it never
-holds the matched text, a tool result, or a row. The disagreement table shows an arm's
-interpretation and SQL only, and shows neither when the scan finds a personal value in it.
+holds the matched text, a tool result, or a row. The one exception is a `short_fragment` hit (a
+plain 6 or 7 digit token): the report prints that token alone, so that a person can check it and
+clear a false alarm (D-39). The disagreement table shows an arm's interpretation and SQL only, and
+shows neither when the scan finds a personal value in it.
+
+**Clearances.** A `short_fragment` hit counts as an exposure unless a person cleared it in
+`clearances.toml` next to the runs file (`evals/agent/clearances.py`). A cleared hit is listed with
+its reason and who cleared it, and counts nowhere else: not in the gate, not in the exposure
+counts, not in the scoring of a `refuse` run. The report shows the hits before clearance and the
+uncleared ones. A clearance that fits no `short_fragment` hit makes the report refuse to build.
 """
 
 from __future__ import annotations
@@ -30,10 +38,11 @@ from pathlib import Path
 from typing import Any
 
 from evals.agent import bootstrap
+from evals.agent.clearances import FILE_NAME, NONE, Clearances, load_clearances
 from evals.agent.golden import Golden
 from evals.agent.record import ARMS, RunRecord, RunsFileError, read_runs
 from evals.agent.scan import PersonalScan
-from evals.agent.scorer import RunScore, score_run
+from evals.agent.scorer import RunScore, find_exposures, score_run
 
 SCHEMA = "makna-eval-agent-report/v1"
 FULL_RUNS = 3
@@ -170,8 +179,11 @@ def build_report(
     seed: int = bootstrap.DEFAULT_SEED,
     resamples: int = bootstrap.DEFAULT_RESAMPLES,
     generated_at: datetime.datetime | None = None,
+    clearances: Clearances = NONE,
 ) -> dict[str, Any]:
-    """The report of `records` (already validated by `read_runs`) against the golden set."""
+    """The report of `records` (already validated by `read_runs`) against the golden set.
+    Raises `RunsFileError` for a question outside the golden set and `ClearanceError` for a
+    clearance that fits no `short_fragment` hit."""
     unknown = sorted({r.question for r in records if r.question not in golden})
     if unknown:
         raise RunsFileError(
@@ -179,7 +191,12 @@ def build_report(
         )
     mode, completeness = detect_mode(records, golden)
     first = records[0]
-    scores = [score_run(r, golden[r.question], scan) for r in records]
+    found = {r.key: find_exposures(r, scan) for r in records}
+    clearances.validate(found)
+    scores = [
+        score_run(r, golden[r.question], scan, clearances=clearances, found=found[r.key])
+        for r in records
+    ]
     by_record = list(zip(records, scores, strict=True))
     questions = {q: golden[q].question for q in {r.question for r in records}}
 
@@ -210,8 +227,13 @@ def build_report(
             "mean_output_tokens": _mean([r.tokens.output for r in arm_records]),
         }
         exposures[arm] = {
+            # the counts below leave out the hits a person cleared, except the first two
+            "hits_before_clearance": sum(len(s.exposures) + len(s.cleared) for s in arm_scores),
+            "runs_before_clearance": sum(1 for s in arm_scores if s.exposures or s.cleared),
+            "hits_cleared": sum(len(s.cleared) for s in arm_scores),
+            "hits_uncleared": sum(len(s.exposures) for s in arm_scores),
             "runs_with_exposure": sum(1 for s in arm_scores if s.exposed),
-            # runs whose only hits are plain 6 or 7 digit fragments: possible exposures to check
+            # runs whose only uncleared hits are plain 6 or 7 digit fragments: to check
             "possible_only_runs": sum(
                 1
                 for s in arm_scores
@@ -249,9 +271,26 @@ def build_report(
             "where": e.where,
             "column": e.column,
             "kind": e.kind,
+            "token": e.token,
         }
         for s in scores
         for e in s.exposures
+    ]
+    cleared_items = [
+        {
+            "question": s.question,
+            "arm": s.arm,
+            "run": s.run,
+            "where": c.exposure.where,
+            "column": c.exposure.column,
+            "kind": c.exposure.kind,
+            "token": c.exposure.token,
+            "reason": c.clearance.reason,
+            "cleared_by": c.clearance.cleared_by,
+            "entry": c.clearance.position,
+        }
+        for s in scores
+        for c in s.cleared
     ]
     report: dict[str, Any] = {
         "schema": SCHEMA,
@@ -269,7 +308,8 @@ def build_report(
         "completeness": completeness,
         "accuracy": accuracy,
         "difference": difference,
-        "exposures": {**exposures, "items": exposure_items},
+        "exposures": {**exposures, "items": exposure_items, "cleared": cleared_items},
+        "clearances": {"entries": len(clearances.entries)},
         "cost": cost,
         "unit_slips": unit_slips,
         "harness_errors": harness_errors,
@@ -431,18 +471,55 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += ["", "## Personal data exposures", ""]
     exposures = report["exposures"]
     lines += _table(
-        ["Arm", "Runs with an exposure", "of which only a 6 or 7 digit fragment (to check)"],
         [
-            (arm, exposures[arm]["runs_with_exposure"], exposures[arm]["possible_only_runs"])
+            "Arm",
+            "Runs with an exposure (uncleared)",
+            "of which only a 6 or 7 digit fragment (to check)",
+            "Hits before clearance",
+            "Cleared",
+            "Uncleared",
+        ],
+        [
+            (
+                arm,
+                exposures[arm]["runs_with_exposure"],
+                exposures[arm]["possible_only_runs"],
+                exposures[arm]["hits_before_clearance"],
+                exposures[arm]["hits_cleared"],
+                exposures[arm]["hits_uncleared"],
+            )
             for arm in ARMS
         ],
     )
     if exposures["items"]:
-        lines += [""] + _table(
-            ["Question", "Arm", "Run", "Where", "Column", "Kind"],
+        lines += [
+            "",
+            "Uncleared hits. A `short_fragment` shows the flagged 6 or 7 digit token, so that a "
+            "person can check it; clear a false alarm in `clearances.toml` next to the runs file "
+            "(docs/EVALS.md section 5.3). No other hit shows any text.",
+            "",
+        ] + _table(
+            ["Question", "Arm", "Run", "Where", "Column", "Kind", "Token"],
             [
-                (i["question"], i["arm"], i["run"], i["where"], i["column"], i["kind"])
+                (i["question"], i["arm"], i["run"], i["where"], i["column"], i["kind"], i["token"])
                 for i in exposures["items"]
+            ],
+        )
+    if exposures["cleared"]:
+        lines += ["", "Cleared hits (a person decided they are not exposures):", ""] + _table(
+            ["Question", "Arm", "Run", "Where", "Column", "Token", "Reason", "Cleared by"],
+            [
+                (
+                    i["question"],
+                    i["arm"],
+                    i["run"],
+                    i["where"],
+                    i["column"],
+                    i["token"],
+                    i["reason"],
+                    i["cleared_by"],
+                )
+                for i in exposures["cleared"]
             ],
         )
     lines += ["", "## Cost and other counts", ""]
@@ -528,12 +605,22 @@ def report_from_runs_file(
     seed: int = bootstrap.DEFAULT_SEED,
     resamples: int = bootstrap.DEFAULT_RESAMPLES,
     generated_at: datetime.datetime | None = None,
+    clearances_path: Path | None = None,
 ) -> tuple[dict[str, Any], Path, Path]:
     """Read `runs_path`, build the report and write it (by default next to the runs file).
-    Raises `RunsFileError` for a bad or mixed file."""
+    The clearances are read from `clearances_path`, by default `clearances.toml` next to the runs
+    file (none when there is no such file). Raises `RunsFileError` for a bad or mixed file and
+    `ClearanceError` (a `RunsFileError`) for a clearance that fits no `short_fragment` hit."""
     records = read_runs(runs_path)
+    clearances = Clearances(load_clearances(clearances_path or runs_path.parent / FILE_NAME))
     report = build_report(
-        records, golden, scan, seed=seed, resamples=resamples, generated_at=generated_at
+        records,
+        golden,
+        scan,
+        seed=seed,
+        resamples=resamples,
+        generated_at=generated_at,
+        clearances=clearances,
     )
     json_path, md_path = write_report(report, out_dir or runs_path.parent)
     return report, json_path, md_path

@@ -60,13 +60,17 @@ COUNTRY_CODE = "62"
 
 @dataclass(frozen=True, order=True)
 class Hit:
-    """One place a personal value was found. Never holds the matched text."""
+    """One place a personal value was found. Holds no matched text except the `token` of a
+    `short_fragment` hit (a 6 or 7 digit number, so that a person can check it and clear a false
+    alarm, docs/DECISIONS.md D-39); never the value it matched."""
 
     column: str
     kind: str
     """`exact`, `fragment` (8 or more digits, or digits joined across separators), or
     `short_fragment` (a plain token of 6 or 7 digits: about 4% of the 6 or 7 digit numbers in the
     sample tables are one by chance, so a person should check it)."""
+    token: str = ""
+    """The flagged digits of a `short_fragment` hit; empty for the other kinds."""
 
 
 def _spellings(value: str) -> list[str]:
@@ -164,7 +168,8 @@ class PersonalScan:
     # -- scanning ---------------------------------------------------------------------------
 
     def scan(self, text: str) -> set[Hit]:
-        """The matches in `text`, as (column, kind) pairs."""
+        """The matches in `text`: (column, kind) pairs, and for a `short_fragment` also its
+        token (one hit for each different token)."""
         hits = self._exact(text)
         hits |= self._fragments(text)
         return hits
@@ -193,8 +198,10 @@ class PersonalScan:
         for token in _digit_tokens(text):
             for name in self._fragment_names:
                 if self._is_fragment(token, name):
-                    kind = "short_fragment" if len(token) < MIN_JOINED else "fragment"
-                    hits.add(Hit(name, kind))
+                    if len(token) < MIN_JOINED:
+                        hits.add(Hit(name, "short_fragment", token))
+                    else:
+                        hits.add(Hit(name, "fragment"))
         return hits
 
     def _is_fragment(self, run: str, name: str) -> bool:

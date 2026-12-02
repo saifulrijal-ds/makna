@@ -267,6 +267,7 @@ def agent_report_command(args: argparse.Namespace) -> int:
             scan,
             out_dir=Path(args.out) if args.out else None,
             seed=args.bootstrap_seed,
+            clearances_path=Path(args.clearances) if args.clearances else None,
         )
     except (RunsFileError, ValueError, OSError) as error:
         print(f"makna-eval: cannot report: {error}", file=sys.stderr)
@@ -331,6 +332,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scoring.add_argument(
         "--bootstrap-seed", type=int, default=DEFAULT_BOOTSTRAP_SEED, help="seed of the bootstrap"
+    )
+    scoring.add_argument(
+        "--clearances",
+        help="clearances of short_fragment hits (default: clearances.toml next to the runs file; "
+        "none when there is no such file)",
     )
     commands.add_parser(
         "freeze",
