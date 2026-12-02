@@ -87,6 +87,7 @@ def test_the_daily_cap_stops_cleanly_and_does_not_wait_a_day() -> None:
     assert stop.value.cap == 3
     assert stop.value.resume_after == pytest.approx(1_000_000.0 + DAY)  # the first one leaves
     assert clock.slept == []
+    assert stop.value.resume_after is not None
     clock.time = stop.value.resume_after + 1
     rl.acquire(1)  # a day later one request fits again
 

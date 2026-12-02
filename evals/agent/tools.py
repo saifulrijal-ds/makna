@@ -53,7 +53,8 @@ def bound_text(text: str, limit: int = RESULT_LIMIT) -> str:
 class Toolbox(Protocol):
     """What the loop needs of an arm's tools."""
 
-    declarations: Sequence[ToolDecl]
+    @property
+    def declarations(self) -> Sequence[ToolDecl]: ...
 
     def call(self, name: str, arguments: dict[str, Any]) -> str:
         """The result text of a tool call. A tool the model got wrong (an unknown name, a missing
