@@ -286,6 +286,9 @@ def agent_report_command(args: argparse.Namespace) -> int:
     except (RunsFileError, SetupError, ValueError, OSError) as error:
         print(f"makna-eval: cannot report: {error}", file=sys.stderr)
         return EXIT_SETUP
+    except Exception as error:  # the last resort: the class only, never its text
+        print(f"makna-eval: stopped by an unexpected {type(error).__name__}", file=sys.stderr)
+        return EXIT_SETUP
     gate = report["gate"]
     state = "not stated" if not gate["stated"] else ("pass" if gate["passed"] else "fail")
     print(f"mode: {report['mode']}; gate: {state}")

@@ -256,3 +256,6 @@ def agent_command(
         except RunsFileError as error:
             print(f"makna-eval: cannot report: {error}", file=sys.stderr)
             return EXIT_SETUP
+        except Exception as error:  # the last resort: the class only, never its text
+            print(f"makna-eval: stopped by an unexpected {type(error).__name__}", file=sys.stderr)
+            return EXIT_SETUP

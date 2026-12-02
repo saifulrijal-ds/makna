@@ -215,9 +215,12 @@ class GeminiModel:
         if status == 200:
             try:
                 return _Attempt(turn=_parse_turn(response.json()))
-            except (ValueError, TypeError, KeyError, AttributeError):
+            except Exception:  # a body that is not what the API documents, however it fails
                 return _Attempt(failure="provider_error")
-        details = _error_details(response)
+        try:
+            details = _error_details(response)
+        except Exception:  # deeply nested or odd JSON: read as no details
+            details = _Details()
         if status == 429:
             if details.daily_quota:
                 raise DailyCapReached(None, None)
@@ -324,7 +327,7 @@ def _error_details(response: httpx.Response) -> _Details:
             elif kind.endswith("ErrorInfo"):
                 if str(detail.get("reason", "")).startswith("API_KEY"):
                     found.key_rejected = True
-    except (ValueError, TypeError, AttributeError):
+    except Exception:  # an odd body is read as no details, whatever it raises
         pass
     return found
 

@@ -397,3 +397,44 @@ def test_every_call_waits_for_the_limiter() -> None:
     # five calls at two a minute: the third waits for the first to leave the minute
     assert sum(clock.slept) >= 2 * 60 - 1
     assert isinstance(m.limiter, RateLimiter) and m.limiter.requests_today() == 5
+
+
+def test_a_body_that_breaks_the_parser_in_any_way_is_a_provider_error_and_not_a_crash() -> None:
+    deep = httpx.Response(200, content=b"[" * 100_000 + b"]" * 100_000)  # RecursionError
+    huge = httpx.Response(
+        200,
+        content=b'{"candidates": [], "usageMetadata": {"promptTokenCount": 1e999}}',
+    )  # OverflowError
+    deep_error = httpx.Response(500, content=b"[" * 100_000 + b"]" * 100_000)
+    for answer in (deep, huge, deep_error):
+        m = mocked_gemini([answer], limits=small_limits(retry_limit=1))
+        with pytest.raises(HarnessError) as error:
+            ask(m)
+        assert error.value.kind == "provider_error"
+    deep_429 = httpx.Response(429, content=b"[" * 100_000 + b"]" * 100_000)
+    m = mocked_gemini([deep_429, "text_stop"])
+    assert ask(m).finish == "stop" and len(m.clock.slept) == 1  # read as a 429 with no details
+
+
+def test_the_command_prints_the_class_of_an_unexpected_error_and_never_its_text(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import argparse
+
+    from evals import cli
+    from evals.agent import command
+
+    def boom(*args: object, **kwargs: object) -> int:
+        raise RuntimeError(f"transport said {FAKE_KEY}")
+
+    monkeypatch.setattr(command, "run_agent", boom)
+    namespace = argparse.Namespace(run_name="t")
+    assert command.agent_command(namespace, environ={}) == 2
+    out = capsys.readouterr()
+    assert out.err.strip() == "makna-eval: stopped by an unexpected RuntimeError"
+    assert FAKE_KEY not in out.out + out.err
+
+    monkeypatch.setattr(cli, "load_golden", boom)
+    assert cli.main(["agent-report", "runs.jsonl"]) == 2
+    out = capsys.readouterr()
+    assert "unexpected RuntimeError" in out.err and FAKE_KEY not in out.out + out.err

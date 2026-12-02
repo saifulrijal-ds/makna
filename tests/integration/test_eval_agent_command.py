@@ -395,3 +395,28 @@ def test_the_run_records_the_data_the_scan_was_built_from_and_the_report_says_so
     assert cli.main(["agent-report", str(run_dir / "runs.jsonl"), "--scale", "1.0"]) == 2
     assert "differs from the sample data" in capsys.readouterr().err
     assert cli.main(quick_args(tmp_path, "--model", "fake", "--scale", "1.0", name="d")) == 2
+
+
+def test_a_transport_that_raises_with_the_key_in_its_text_ends_the_command_with_the_class_only(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    block_real_network(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    caplog.set_level(logging.DEBUG)
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError(f"cannot send with key {FAKE_KEY}")
+
+    namespace = cli.build_parser().parse_args(gemini_args(tmp_path, config_file(tmp_path), "k"))
+    assert command.agent_command(namespace, transport=httpx.MockTransport(broken)) == 2
+    out = capsys.readouterr()
+    assert "unexpected RuntimeError" in out.err
+    written = "\n".join(
+        p.read_text(errors="replace") for p in (tmp_path / "k").rglob("*") if p.is_file()
+    )
+    for place in (out.out, out.err, caplog.text, written):
+        assert FAKE_KEY not in place
