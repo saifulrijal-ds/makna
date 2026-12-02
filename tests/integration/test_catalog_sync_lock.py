@@ -276,4 +276,17 @@ def test_a_connection_whose_unlock_is_interrupted_does_not_go_back_to_the_pool_l
     with pytest.raises(KeyboardInterrupt):
         sync_catalog(migrated_engine, FileConnector(EXPORT), tag_map=TAG_MAP)
     monkeypatch.setattr(sync_module, "func", real)
+    # A session lock is re-entrant for its own session, so a later sync that happens to get the
+    # same pooled connection would not show the leak: ask `pg_locks` instead.
+    from sqlalchemy import text
+
+    with migrated_engine.connect() as other:
+        held = other.execute(
+            text(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted "
+                "AND ((classid::bigint << 32) | objid::bigint) = :key"
+            ),
+            {"key": SYNC_LOCK_KEY},
+        ).scalar_one()
+    assert held == 0
     assert sync_catalog(migrated_engine, FileConnector(EXPORT), tag_map=TAG_MAP).run_id
