@@ -421,3 +421,33 @@ def test_a_transport_that_raises_with_the_key_in_its_text_ends_the_command_with_
     )
     for place in (out.out, out.err, caplog.text, written):
         assert FAKE_KEY not in place
+
+
+def test_the_command_prints_the_counts_of_harness_errors_and_of_runs_past_the_tool_limit(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from evals.agent.fake import ScriptedModel
+    from evals.agent.model import HarnessError, ModelRequest, ModelTurn, ToolRequest
+
+    class Mixed(ScriptedModel):
+        def generate(self, request: ModelRequest) -> ModelTurn:
+            if request.label == "G02/M/0":
+                raise HarnessError("provider_error")
+            if request.label in ("G03/M/0", "G03/R/0", "G04/R/0"):
+                return ModelTurn(
+                    "", (ToolRequest("run_sql", {"sql": "SELECT 1"}),), 1, 1, "tool_calls"
+                )
+            return super().generate(request)
+
+    monkeypatch.setattr(command, "ScriptedModel", Mixed)
+    assert cli.main(quick_args(tmp_path, "--model", "fake", name="m")) == 0
+    out = capsys.readouterr().out
+    assert "harness errors: 1; runs past the tool limit: 3" in out
+    assert "(provider_error: 1)" in out and "tool_limit" not in out.split("harness error (")[1]
+    assert "0 hits cleared by clearances.toml" in out
+    report = json.loads((tmp_path / "m" / "report.json").read_text())
+    assert report["harness_errors"] == {"M": 1, "R": 0}
+    assert report["tool_limit_runs"] == {"M": 1, "R": 2}

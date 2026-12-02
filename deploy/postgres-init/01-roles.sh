@@ -17,6 +17,9 @@ CREATE ROLE lending_loader LOGIN PASSWORD :'loader_pw';
 CREATE ROLE lending_reader LOGIN PASSWORD :'reader_pw';
 -- Whatever the reader's session asks for, it starts read-only; privileges below are the real limit.
 ALTER ROLE lending_reader SET default_transaction_read_only = on;
+-- A reader (the agent comparison's run_sql, for one) cannot fill the disk with sort spill: a
+-- session may write at most this much temporary file (only a superuser can set it).
+ALTER ROLE lending_reader SET temp_file_limit = '256MB';
 
 CREATE DATABASE makna OWNER makna;
 CREATE DATABASE lending OWNER lending_loader;
@@ -32,6 +35,10 @@ GRANT CONNECT ON DATABASE lending TO lending_reader;
 CREATE EXTENSION IF NOT EXISTS vector;
 
 \connect lending
+-- pg_logical_emit_message writes to the WAL even in a read-only transaction and is executable by
+-- everyone by default; nobody in this database needs it.
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_logical_emit_message(boolean, text, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_logical_emit_message(boolean, text, bytea) FROM PUBLIC;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA core AUTHORIZATION lending_loader;
 GRANT USAGE ON SCHEMA core TO lending_reader;

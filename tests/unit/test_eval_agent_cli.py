@@ -81,6 +81,9 @@ def test_git_keeps_quick_dry_and_test_runs_out_and_lets_a_full_run_in() -> None:
         "evals/reports/agent/dry/report.md",
         "evals/reports/agent/t/runs.jsonl",
         "evals/reports/agent/note.txt",
+        "evals/reports/agent/fullish/runs.jsonl",  # only full- directories are committed
+        "evals/reports/agent/full-2026-12-10/.report.json.ab12.tmp",
+        "evals/reports/agent/quick-1/limiter.tmp",
     ):
         assert ignored(path), path
     for path in (

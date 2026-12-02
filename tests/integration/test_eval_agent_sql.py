@@ -426,3 +426,42 @@ def test_the_start_check_refuses_privileges_anywhere_in_the_database_and_powerfu
         with pytest.raises(SetupError, match=message) as error:
             SqlTool(url).check_engine_role()
         assert url not in str(error.value)
+
+
+def test_the_statements_of_the_role_script_stop_a_sort_spill_and_a_logical_message(
+    world: EngineWorld,
+) -> None:
+    """The two hardening statements of deploy/postgres-init/01-roles.sh (M8), applied to a
+    scratch role and database: what a read-only transaction does not stop is stopped here."""
+    import re
+    from pathlib import Path
+
+    text = (
+        Path(__file__).resolve().parents[2] / "deploy" / "postgres-init" / "01-roles.sh"
+    ).read_text()
+    alter = re.search(r"^ALTER ROLE lending_reader SET temp_file_limit = '256MB';$", text, re.M)
+    revokes = re.findall(r"^REVOKE EXECUTE ON FUNCTION .*pg_logical_emit_message.*;$", text, re.M)
+    assert alter is not None and len(revokes) == 2
+    with extra_role(world, ()) as url:
+        name = url.split("//", 1)[1].split(":", 1)[0]
+        with psycopg.connect(world.admin_url, autocommit=True) as connection:
+            connection.execute(alter.group(0).replace("lending_reader", name))
+            for statement in revokes:
+                connection.execute(statement)
+        tool = SqlTool(url)
+        body = result(tool.run("SELECT pg_logical_emit_message(false, 'a', 'b')"))
+        assert "permission denied" in body["error"]
+        spill = (
+            "SELECT count(*) FROM "
+            "(SELECT md5(g::text) m FROM generate_series(1, 20000000) g ORDER BY m) s"
+        )
+        assert "temp_file_limit" in result(SqlTool(url, timeout_seconds=60).run(spill))["error"]
+    with psycopg.connect(world.admin_url, autocommit=True) as connection:  # as it was
+        connection.execute(
+            "GRANT EXECUTE ON FUNCTION "
+            "pg_catalog.pg_logical_emit_message(boolean, text, text) TO PUBLIC"
+        )
+        connection.execute(
+            "GRANT EXECUTE ON FUNCTION "
+            "pg_catalog.pg_logical_emit_message(boolean, text, bytea) TO PUBLIC"
+        )

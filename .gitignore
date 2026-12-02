@@ -9,12 +9,14 @@ node_modules/
 data/generated/
 evals/reports/*
 # The report of a full agent run is committed (docs/EVALS.md section 5.5): name its run directory
-# `full-<something>` and its files are not ignored (the day counter limiter.json still is). Quick,
-# dry and test runs under any other name stay out.
+# `full-<something>` (a quick run cannot take such a name) and its files are not ignored (the day
+# counter limiter.json and temporary files still are). Quick, dry and test runs under any other
+# name stay out.
 !evals/reports/agent/
 evals/reports/agent/*
-!evals/reports/agent/full*/
-evals/reports/agent/full*/limiter.json
+!evals/reports/agent/full-*/
+evals/reports/agent/full-*/limiter.json
+evals/reports/agent/**/*.tmp
 
 # Code graph built by graphify (D-36); rebuilt locally, never committed.
 graphify-out/

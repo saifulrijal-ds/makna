@@ -104,3 +104,20 @@ def test_the_run_is_quick_mode_with_the_sample_database_read_only_and_uploads_th
     )
     assert upload["with"]["path"] == "evals/reports/agent/quick-${{ github.run_id }}"
     assert "docker compose -f deploy/docker-compose.yml down -v" in by_name["Stop the stack"]["run"]
+
+
+def test_the_actions_are_pinned_by_commit_and_the_job_waits_for_an_environment(
+    workflow: dict[str, Any],
+) -> None:
+    for step in steps(workflow):
+        used = step.get("uses")
+        if used:
+            assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", used), used
+    text = WORKFLOW.read_text()
+    assert len(re.findall(r"@[0-9a-f]{40} # v\d+", text)) == 3  # the tag is in a comment
+    assert workflow["jobs"]["agent-eval"]["environment"] == "agent-eval"
+    comments = (
+        text.split("name: Agent eval (manual)")[0] + text.split("name: Quick agent run")[1][:900]
+    )
+    assert "limited to the `main` branch" in comments and "required" in comments
+    assert "reviewer" in comments and "pinned by commit SHA" in comments

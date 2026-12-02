@@ -2,8 +2,10 @@
 #
 # It sends the synthetic sample data and Makna's answers about it to an outside API (Google AI
 # Studio), so it never runs on a push or a pull request: a person starts it from the Actions tab.
-# Without the repository secret GEMINI_API_KEY the job ends green with a notice and runs nothing
-# else. The owner adds the secret; nothing here changes repository settings or secrets.
+# Without the secret GEMINI_API_KEY (of the environment `agent-eval`) the job ends green with a notice and runs nothing
+# else. The owner adds the secret; nothing here changes repository settings or secrets. The three
+# actions are pinned by commit SHA (the tag is in the comment), because this is the one job that
+# holds a third-party secret: a tag that moves cannot put other code next to the key.
 #
 # BEFORE you start it, set the limits in evals/agent.toml to the tier of the key. The defaults are
 # conservative for a free tier (5 requests a minute, 200 a day). A quick run makes about 250 model
@@ -26,6 +28,12 @@ permissions:
 jobs:
   agent-eval:
     name: Quick agent run
+    # The key is an environment secret of `agent-eval`, not a repository secret. The owner creates
+    # that environment (Settings, Environments) limited to the `main` branch, with a required
+    # reviewer, and stores GEMINI_API_KEY there: then only code that is on `main` and that the
+    # reviewer approved ever sees the key, and a branch that someone dispatches the job on does
+    # not. Nothing in this repository creates or changes the environment or its secrets.
+    environment: agent-eval
     runs-on: ubuntu-latest
     # Stack start about 5 minutes; the quick run makes about 250 model calls, and the conservative
     # limit of evals/agent.toml is 5 requests a minute: about 50 minutes, with retries and a
@@ -45,9 +53,9 @@ jobs:
             echo "GEMINI_API_KEY is not configured; the agent eval was skipped." >> "$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.key.outputs.configured == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - if: steps.key.outputs.configured == 'true'
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: "0.11.32"
           python-version: "3.12"
@@ -100,7 +108,7 @@ jobs:
           if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Upload the run directory
         if: always() && steps.key.outputs.configured == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent-eval-quick
           path: evals/reports/agent/quick-${{ github.run_id }}
