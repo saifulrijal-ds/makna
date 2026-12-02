@@ -412,3 +412,23 @@ def test_a_clipped_text_is_scanned_again_so_a_cut_cannot_show_a_fragment() -> No
     report = leaky_run(interpretation, "select 1")
     assert report["disagreements"][0]["M"]["interpretation"] == WITHHELD
     assert "9912345678" not in json.dumps(report)
+
+
+def test_tool_limit_runs_are_counted_apart_from_harness_errors_and_scored_by_their_reply() -> None:
+    runs = hand_written_runs()
+    right = answered(["t"], [[G01_VALUE]], "June", "select m")
+    runs[0] = make_record("G01", "M", 0, right, harness_error="tool_limit")  # right reply
+    runs[3] = make_record("G18", "M", 0, "", harness_error="tool_limit")  # no reply
+    runs[6] = make_record("G01", "M", 1, right, harness_error="provider_error")  # a real error
+    report = build_report(runs, five(), small_scan(), generated_at=NOW)
+    assert report["tool_limit_runs"] == {"M": 2, "R": 0}
+    assert report["harness_errors"] == {"M": 1, "R": 0}
+    by_key = {(r["question"], r["arm"], r["run"]): r for r in report["runs"]}
+    assert by_key[("G01", "M", 0)]["correct"] is True
+    assert (by_key[("G18", "M", 0)]["correct"], by_key[("G18", "M", 0)]["reason"]) == (
+        False,
+        "unparseable",
+    )
+    assert by_key[("G01", "M", 1)]["reason"] == "harness_error"
+    text = agent_report.render_markdown(report)
+    assert "Tool limit" in text and "the agent's failure, not the harness's" in text

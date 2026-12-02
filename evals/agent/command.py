@@ -39,7 +39,7 @@ from evals.agent.gemini import KEY_VARIABLE, GeminiModel, check_key
 from evals.agent.golden import Golden, load_golden
 from evals.agent.limiter import Clock, RateLimiter
 from evals.agent.mcp_arm import MaknaToolbox, McpSession, endpoint_from
-from evals.agent.model import DailyCapReached, Model, SetupError
+from evals.agent.model import TOOL_LIMIT, DailyCapReached, Model, SetupError
 from evals.agent.prompt import system_prompt
 from evals.agent.raw import RawToolbox
 from evals.agent.record import RunsFileError, read_runs
@@ -207,10 +207,13 @@ def run_agent(
         return _stopped(args, summary.stopped, runs_path, done, summary.wanted)
     print(
         f"makna-eval: {summary.executed} runs made now, {summary.already_done} were finished "
-        f"before; harness errors: {summary.harness_errors}"
+        f"before; harness errors: {summary.harness_errors}; runs past the tool limit: "
+        f"{summary.tool_limit_runs}"
     )
     report, _, md_path = report_from_runs_file(runs_path, golden, scan, seed=args.bootstrap_seed)
-    errors = Counter(r.harness_error for r in read_runs(runs_path) if r.harness_error)
+    errors = Counter(
+        r.harness_error for r in read_runs(runs_path) if r.harness_error not in ("", TOOL_LIMIT)
+    )
     if errors:
         listing = ", ".join(f"{k}: {v}" for k, v in sorted(errors.items()))
         print(

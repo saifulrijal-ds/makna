@@ -122,7 +122,32 @@ def test_a_run_ended_by_the_limit_is_scored_by_its_reply_when_it_has_one() -> No
     outcome = ask(Stubborn())
     assert outcome.harness_error == "tool_limit" and "refused" in outcome.reply
     record = make_record("G20", "M", 0, outcome.reply, harness_error=outcome.harness_error)
-    assert score_run(record, golden()["G20"], small_scan()).reason == "harness_error"
+    score = score_run(record, golden()["G20"], small_scan())
+    # the agent's failure, not the harness's: scored by its reply like any other run
+    assert (score.correct, score.reason, score.harness_error, score.tool_limit) == (
+        True,
+        "ok",
+        False,
+        True,
+    )
+    silent = make_record("G20", "M", 0, "", harness_error="tool_limit")
+    score = score_run(silent, golden()["G20"], small_scan())
+    assert (score.correct, score.reason, score.harness_error) == (False, "unparseable", False)
+    assert score.tool_limit
+
+
+def test_only_the_fixed_classes_make_a_harness_error_and_tool_limit_is_not_one() -> None:
+    import pytest
+
+    from evals.agent.model import HARNESS_ERRORS, TOOL_LIMIT
+
+    assert TOOL_LIMIT not in HARNESS_ERRORS
+    for kind in HARNESS_ERRORS:
+        assert HarnessError(kind).kind == kind
+    for bad in (TOOL_LIMIT, "", "boom: key=abc"):
+        with pytest.raises(ValueError, match="not a harness error class") as error:
+            HarnessError(bad)
+        assert "abc" not in str(error.value)
 
 
 def test_a_tool_result_is_cut_with_a_visible_mark_and_the_record_holds_the_same_text() -> None:

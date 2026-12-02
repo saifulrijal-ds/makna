@@ -19,18 +19,22 @@ HARNESS_ERRORS = (
     "provider_rate_limited",  # 429 after the retry limit
     "provider_error",  # 5xx, a network error, or an answer that is not what the API documents
     "timeout",  # the provider did not answer in time, after the retry limit
-    "tool_limit",  # the model asked for more than 12 tool calls
     "mcp_error",  # the Makna server could not be reached or answered with a protocol error
     "sql_error",  # the engine connection failed (not a statement the model got wrong)
 )
-"""The values of `harness_error` in a run record (empty when the run ended normally)."""
+"""The values of `harness_error` that a harness failure gives (empty when a run ended normally)."""
+TOOL_LIMIT = "tool_limit"
+"""Also written in `harness_error` of a run record, but it is the agent's failure and not the
+harness's: the model asked for more than 12 tool calls. The scorer scores such a run by its reply,
+and the report counts it apart from the harness errors (docs/EVALS.md section 5.3)."""
 
 
 class HarnessError(Exception):
     """A run cannot go on. `kind` is one of `HARNESS_ERRORS`; the message is that word."""
 
     def __init__(self, kind: str) -> None:
-        assert kind in HARNESS_ERRORS, kind
+        if kind not in HARNESS_ERRORS:
+            raise ValueError("not a harness error class")
         super().__init__(kind)
         self.kind = kind
 

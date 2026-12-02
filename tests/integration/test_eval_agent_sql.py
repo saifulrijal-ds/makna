@@ -106,8 +106,11 @@ def test_the_refusal_of_a_write_comes_from_the_read_only_transaction_even_for_a_
         )
     try:
         before = row_counts(world.admin_url)
-        body = result(SqlTool(world.reader_url).run("DELETE FROM core.branches"))
-        assert "read-only transaction" in body["error"]
+        tool = SqlTool(world.reader_url)
+        assert "error" in result(tool.run("DELETE FROM core.branches"))
+        # a data-modifying query inside a SELECT is refused too
+        body = result(tool.run("WITH d AS (DELETE FROM core.branches RETURNING *) SELECT * FROM d"))
+        assert "error" in body and "rows" not in body
         assert row_counts(world.admin_url) == before
     finally:
         with psycopg.connect(world.admin_url, autocommit=True) as connection:
@@ -167,6 +170,28 @@ def test_at_most_1000_rows_are_returned_and_the_result_says_it_was_cut(tool: Sql
     assert exact["truncated"] is False and exact["row_count"] == 1000
 
 
+def test_a_table_bigger_than_the_limit_returns_1000_rows_and_says_truncated(
+    tool: SqlTool, world: EngineWorld
+) -> None:
+    assert row_counts(world.admin_url)["installment_schedules"] > SQL_ROW_LIMIT
+    body = result(tool.run("SELECT 1 AS one FROM core.installment_schedules"))
+    assert (body["row_count"], body["truncated"]) == (1000, True) and len(body["rows"]) == 1000
+
+
+def test_only_a_query_is_taken_because_the_rows_are_read_through_a_server_side_cursor(
+    tool: SqlTool,
+) -> None:
+    for statement in ("SHOW server_version", "SET work_mem = '1MB'", "VACUUM core.branches"):
+        body = result(tool.run(statement))
+        assert body["error"].startswith("SyntaxError"), statement
+    for query in (
+        "VALUES (1), (2)",
+        "TABLE core.branches",
+        "WITH t AS (SELECT 1 AS a) SELECT a FROM t",
+    ):
+        assert "rows" in result(tool.run(query)), query
+
+
 def test_the_text_of_a_result_is_bounded_and_says_how_many_rows_were_left_out(
     world: EngineWorld,
 ) -> None:
@@ -191,8 +216,15 @@ def test_a_database_error_is_a_short_result_with_the_class_the_state_and_the_mes
     body = result(tool.run("SELECT * FROM core.no_such_table"))
     assert body["error"].startswith("UndefinedTable (SQLSTATE 42P01): ")
     assert "no_such_table" in body["error"] and len(body["error"]) <= ERROR_LIMIT
-    long = result(tool.run("SELECT * FROM core." + "t" * 62 + " WHERE " + "x" * 1000))
-    assert len(long["error"]) <= ERROR_LIMIT
+    # the engine's own message is longer than the bound (a failed cast quotes its value)
+    statement = "SELECT CAST('" + "x" * 1200 + "' AS integer)"
+    with psycopg.connect(tool._url) as connection:
+        with pytest.raises(psycopg.Error) as raised:
+            connection.execute(statement)
+    assert len(raised.value.diag.message_primary or "") > ERROR_LIMIT
+    long = result(tool.run(statement))
+    assert long["error"].startswith("InvalidTextRepresentation (SQLSTATE 22P02): ")
+    assert len(long["error"]) == ERROR_LIMIT
     syntax = result(tool.run("SELEC 1"))
     assert syntax["error"].startswith("SyntaxError (SQLSTATE 42601)")
 

@@ -9,8 +9,9 @@ Bounds, each tested:
   once more with its tools switched off, so that it can only give its final reply (a 13th model
   call; the system prompt of that call ends with `FINAL_NOTICE`: a model that is shown no tools may
   still ask for one, as the model of the recorded fixtures did). If it asks for more calls than are
-  left, the run ends with `harness_error =
-  tool_limit` and is scored by the reply it gave, if any, otherwise as unparseable;
+  left, the run ends with `harness_error = tool_limit` in its record. That is the agent's failure,
+  not the harness's: the scorer scores the run by the reply it gave, as any other (no text, or a
+  tool call only, is unparseable and so wrong), and the report counts it apart from harness errors;
 - a tool result is cut to `RESULT_LIMIT` characters with a visible mark (`tools.bound_text`), so one
   result cannot blow the token budget; the run record keeps the text the model saw;
 - an empty or blocked model reply (no text, no tool call) ends the run with an empty reply: the
@@ -24,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from evals.agent.model import HarnessError, Message, Model, ModelRequest, ToolRequest
+from evals.agent.model import TOOL_LIMIT, HarnessError, Message, Model, ModelRequest, ToolRequest
 from evals.agent.record import ToolCall
 from evals.agent.tools import RESULT_LIMIT, Toolbox, bound_text
 
@@ -76,7 +77,7 @@ def run_question(
                 return outcome
             if len(outcome.tool_calls) + len(turn.tool_calls) > max_tool_calls:
                 outcome.reply = turn.text
-                outcome.harness_error = "tool_limit"
+                outcome.harness_error = TOOL_LIMIT
                 return outcome
             messages.append(
                 Message(

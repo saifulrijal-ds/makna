@@ -7,10 +7,11 @@ holds to these rules, each one tested:
 
 - every statement runs in a **read-only transaction** (`BEGIN READ ONLY`), which is rolled back
   and whose connection is closed afterwards, so nothing is ever committed;
-- **one statement** only (it is sent as a prepared statement, which the server refuses to take
-  with a second command);
+- **one statement** only, and only a query: it is declared as a server-side cursor, which the
+  server refuses to take with a second command and which takes no INSERT, UPDATE, DELETE or DDL;
 - a **statement timeout** of `SQL_TIMEOUT_SECONDS` seconds;
-- at most `SQL_ROW_LIMIT` (1000) rows are fetched, and the text of a result is bounded to
+- at most `SQL_ROW_LIMIT` (1000) rows, plus one to see that there are more, leave the server (a
+  named cursor and `fetchmany`), and the text of a result is bounded to
   `RESULT_LIMIT` characters: rows are left out, and `truncated` says so;
 - a statement the database refuses goes back to the model as a short error result (the class of
   the error, its SQLSTATE and the primary message, at most `ERROR_LIMIT` characters), never as an
@@ -197,12 +198,14 @@ class SqlTool:
                 statement = runnable_sql(sql, database)
             except sqlglot.errors.SqlglotError:
                 statement = sql  # PostgreSQL then says what is wrong with it, as it would anyway
-            cursor = connection.cursor()
-            # prepare=True sends one prepared statement: the server refuses a second command
-            cursor.execute(statement, prepare=True)
-            if cursor.description is None:
-                return _dumps({"columns": [], "rows": [], "row_count": 0, "truncated": False})
-            columns = [column.name for column in cursor.description]
+            # A server-side (named) cursor: the rows stay on the server and at most
+            # `row_limit` + 1 of them are fetched, so a huge table cannot fill this process's
+            # memory. psycopg sends `DECLARE ... CURSOR FOR <statement>` as one prepared
+            # statement, which the server refuses to take with a second command; and only a query
+            # (SELECT, WITH, VALUES, TABLE) can be declared, which is all `run_sql` is for.
+            cursor = connection.cursor(name="agent_run_sql")
+            cursor.execute(statement)
+            columns = [column.name for column in cursor.description or ()]
             fetched = cursor.fetchmany(self._row_limit + 1)
         except psycopg.Error as error:
             if error.sqlstate is None:

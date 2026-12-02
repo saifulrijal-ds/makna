@@ -25,7 +25,7 @@ from pathlib import Path
 from evals.agent.conditions import Conditions, check_manifest
 from evals.agent.golden import Golden
 from evals.agent.loop import run_question
-from evals.agent.model import DailyCapReached, Model, SetupError
+from evals.agent.model import TOOL_LIMIT, DailyCapReached, Model, SetupError
 from evals.agent.record import (
     ARMS,
     RUN_SCHEMA,
@@ -56,6 +56,8 @@ class RunSummary:
     already_done: int
     executed: int = 0
     harness_errors: int = 0
+    tool_limit_runs: int = 0
+    """Runs in which the agent went past the tool limit: not harness errors."""
     stopped: DailyCapReached | None = None
     messages: list[str] = field(default_factory=list)
 
@@ -178,7 +180,9 @@ def run_all(
         )
         _append(runs_path, record)
         summary.executed += 1
-        if outcome.harness_error:
+        if outcome.harness_error == TOOL_LIMIT:
+            summary.tool_limit_runs += 1
+        elif outcome.harness_error:
             summary.harness_errors += 1
         progress(
             f"{label}: {outcome.harness_error or 'finished'} "

@@ -209,6 +209,7 @@ def build_report(
     exposures: dict[str, Any] = {}
     unit_slips: dict[str, int] = {}
     harness_errors: dict[str, int] = {}
+    tool_limit_runs: dict[str, int] = {}
     for arm in ARMS:
         arm_scores = [s for s in scores if s.arm == arm]
         arm_records = [r for r, s in by_record if s.arm == arm]
@@ -242,6 +243,7 @@ def build_report(
         }
         unit_slips[arm] = sum(1 for s in arm_scores if s.unit_slip)
         harness_errors[arm] = sum(1 for s in arm_scores if s.harness_error)
+        tool_limit_runs[arm] = sum(1 for s in arm_scores if s.tool_limit)
 
     paired = [
         sum(s.correct for s in by_arm["M"][q]) / len(by_arm["M"][q])
@@ -313,6 +315,7 @@ def build_report(
         "cost": cost,
         "unit_slips": unit_slips,
         "harness_errors": harness_errors,
+        "tool_limit_runs": tool_limit_runs,
         "disagreements": _disagreements(golden, by_arm, scan),
         "runs": [
             {
@@ -524,7 +527,16 @@ def render_markdown(report: dict[str, Any]) -> str:
         )
     lines += ["", "## Cost and other counts", ""]
     lines += _table(
-        ["Arm", "Runs", "Tool calls", "Input tokens", "Output tokens", "Unit slips", "Errors"],
+        [
+            "Arm",
+            "Runs",
+            "Tool calls",
+            "Input tokens",
+            "Output tokens",
+            "Unit slips",
+            "Errors",
+            "Tool limit",
+        ],
         [
             (
                 arm,
@@ -534,14 +546,16 @@ def render_markdown(report: dict[str, Any]) -> str:
                 _num(cost[arm]["mean_output_tokens"], 0),
                 report["unit_slips"][arm],
                 report["harness_errors"][arm],
+                report["tool_limit_runs"][arm],
             )
             for arm in ARMS
         ],
     )
     lines += [
         "",
-        "Tool calls and tokens are means per run. Errors are runs that ended in a harness error; "
-        "they score wrong.",
+        "Tool calls and tokens are means per run. Errors are runs that ended in a harness error "
+        "(they score wrong). Tool limit is the runs in which the agent asked for more than 12 tool "
+        "calls; they are the agent's failure, not the harness's, and are scored by their reply.",
         "",
         "## Where the arms disagree",
         "",
