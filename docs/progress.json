@@ -27,20 +27,20 @@
       "why": "the version-controlled write path and its lifecycle are WP-18 (not started)"
     },
     "SEM-4": {
-      "status": "partly",
-      "in_code": "the catalog data exists and the sync stores it (WP-06)",
+      "status": "met",
+      "in_code": "the catalog sync stores the catalog and reports broken references (WP-06); /admin/catalog shows the sync runs and every open reference issue, with buttons for a catalog sync and an index sync (WP-19C)",
       "completed_by": [
         "WP-19C"
       ],
-      "why": "the catalog admin pages are WP-19C (not started)"
+      "why": "the catalog admin page is built (WP-19C)"
     },
     "GOV-2": {
-      "status": "partly",
-      "in_code": "the tool-call log is written (WP-12)",
+      "status": "met",
+      "in_code": "the tool-call log is written (WP-12); /logs/tool-calls shows it to approvers and admins, filtered by tool and status, with the redacted request (WP-19C)",
       "completed_by": [
         "WP-19C"
       ],
-      "why": "the report pages over the log are WP-19C (not started)"
+      "why": "the page over the log is built (WP-19C)"
     },
     "NFR-5": {
       "status": "partly",
@@ -587,7 +587,7 @@
         "WP-18"
       ],
       "suggested_model": "Haiku 5.5",
-      "status": "in_progress"
+      "status": "in_review"
     },
     {
       "id": "WP-20",
