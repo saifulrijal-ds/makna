@@ -16,7 +16,9 @@
                 Exit codes: 0 done, 1 the gate of a full run failed, 2 cannot run, 3 stopped by
                 the daily request cap (the finished runs are kept)
     agent-report  build the agent comparison report from a runs file (no model, no database;
-                `--clearances` names the file that clears short_fragment hits, D-39)
+                `--clearances` names the file that clears short_fragment hits, D-39, default
+                clearances.toml next to the runs file). Exit 1 when the gate of a full run fails,
+                as `agent` does, 2 when the file or a clearance cannot be used
 
 Exit codes of the other commands: 0 every gate passed, 1 a gate failed (each failing gate,
 question, or request is named), 2 the evals could not run (a setting, database, or model
@@ -282,7 +284,7 @@ def agent_report_command(args: argparse.Namespace) -> int:
     state = "not stated" if not gate["stated"] else ("pass" if gate["passed"] else "fail")
     print(f"mode: {report['mode']}; gate: {state}")
     print(f"makna-eval: wrote {md_path}")
-    return EXIT_PASS
+    return EXIT_GATE if gate["stated"] and not gate["passed"] else EXIT_PASS
 
 
 def agent_run_command(args: argparse.Namespace) -> int:

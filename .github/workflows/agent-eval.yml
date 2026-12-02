@@ -5,6 +5,13 @@
 # Without the repository secret GEMINI_API_KEY the job ends green with a notice and runs nothing
 # else. The owner adds the secret; nothing here changes repository settings or secrets.
 #
+# BEFORE you start it, set the limits in evals/agent.toml to the tier of the key. The defaults are
+# conservative for a free tier (5 requests a minute, 200 a day). A quick run makes about 250 model
+# calls (one for each tool call and one for each final reply; at most 13 for a run, so at most
+# 520), more when a call is retried. With a daily cap below that the run stops on the cap
+# (exit code 3): the job ends with a notice that says so and fails, the finished runs are in the
+# uploaded run directory, and the same command resumes them.
+#
 # Quick mode is 20 questions and one run per arm (40 runs). The full run (every golden question,
 # 3 runs per arm, which can take days under a free-tier rate limit) is started by hand with the
 # key in the environment, as docs/EVALS.md section 5.5 says.
@@ -76,7 +83,16 @@ jobs:
           # Development default of the read-only role and the published port (deploy/README.md);
           # it guards a throwaway database, not a secret.
           MAKNA_ENGINE_URL: postgresql://lending_reader:makna_dev_reader@127.0.0.1:5432/lending
-        run: uv run python -m evals agent --quick --run-name "quick-${GITHUB_RUN_ID}"
+        run: |
+          set +e
+          uv run python -m evals agent --quick --run-name "quick-${GITHUB_RUN_ID}"
+          code=$?
+          if [ "$code" -eq 3 ]; then
+            message="Daily request cap reached: the quick run stopped before it was complete. Set requests_per_day (and the other limits) in evals/agent.toml to the key's tier, then start the job again; the finished runs are in the artifact."
+            echo "::error title=Agent eval stopped by the daily cap::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$code"
       - name: Show the report
         if: always() && steps.key.outputs.configured == 'true'
         run: |

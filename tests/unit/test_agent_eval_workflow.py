@@ -93,6 +93,11 @@ def test_the_run_is_quick_mode_with_the_sample_database_read_only_and_uploads_th
     assert "python -m evals agent --quick --run-name" in run["run"]
     assert "lending_reader" in run["env"]["MAKNA_ENGINE_URL"]
     assert "--model" not in run["run"]  # the real provider
+    # a stop on the daily cap (exit code 3) says so, and still fails the job
+    assert '"$code" -eq 3' in run["run"] and "Daily request cap reached" in run["run"]
+    assert 'exit "$code"' in run["run"]
+    comments = WORKFLOW.read_text().split("name: Agent eval (manual)")[0]
+    assert "evals/agent.toml to the tier of the key" in comments and "about 250 model" in comments
     upload = by_name["Upload the run directory"]
     assert upload["uses"].startswith("actions/upload-artifact@") and upload["if"].startswith(
         "always()"

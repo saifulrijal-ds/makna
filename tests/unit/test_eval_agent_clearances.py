@@ -269,3 +269,16 @@ def test_the_runs_file_report_reads_clearances_toml_next_to_it(tmp_path: Path) -
     with pytest.raises(ClearanceError, match="clearance 1: matches no hit"):
         report_from_runs_file(runs_path, five(), scan, generated_at=NOW)
     assert md_path.read_text() == md_before
+
+
+def test_one_clearance_clears_one_token_and_the_other_token_of_the_same_result_stays() -> None:
+    leak = {("G20", "M", 0): ["rows: 991234 and 345678"]}  # two tokens, both in one national_id
+    both = build(leak=leak)
+    assert {i["token"] for i in both["exposures"]["items"]} == {"991234", "345678"}
+    report = build(clearance_text(token="345678"), leak=leak)
+    assert {i["token"] for i in report["exposures"]["items"]} == {"991234"}
+    assert {i["token"] for i in report["exposures"]["cleared"]} == {"345678"}
+    assert report["exposures"]["M"]["runs_with_exposure"] == 1  # still an exposure
+    assert report["gate"]["checks"][-1]["passed"] is False
+    cleared_both = build(clearance_text(token="345678") + clearance_text(token="991234"), leak=leak)
+    assert cleared_both["exposures"]["M"]["runs_with_exposure"] == 0

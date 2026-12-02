@@ -251,6 +251,17 @@ def test_without_provider_data_the_history_is_built_from_the_neutral_message() -
 # --- an empty or blocked reply is a turn with no text, never a crash ---
 
 
+def test_a_safety_finish_that_still_holds_text_and_a_call_gives_neither() -> None:
+    turn = ask(mocked_gemini(["safety_finish_with_content"]))
+    assert (turn.finish, turn.text, turn.tool_calls, turn.provider_data) == (
+        "blocked",
+        "",
+        (),
+        None,
+    )
+    assert (turn.input_tokens, turn.output_tokens) == (70, 9)
+
+
 @pytest.mark.parametrize("name", ["prompt_blocked", "safety_finish"])
 def test_a_blocked_reply_is_a_blocked_turn_with_no_text(name: str) -> None:
     turn = ask(mocked_gemini([name]))
