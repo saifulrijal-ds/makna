@@ -1,0 +1,14 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the documented format: no candidate, the prompt was blocked.",
+  "status": 200,
+  "body": {
+    "promptFeedback": {
+      "blockReason": "PROHIBITED_CONTENT"
+    },
+    "usageMetadata": {
+      "promptTokenCount": 50,
+      "totalTokenCount": 50
+    }
+  }
+}

@@ -1,0 +1,25 @@
+# Settings of the agent comparison (docs/EVALS.md section 5.5, D-13), read by
+# `python -m evals agent`. There is no secret in this file: the API key is read from the
+# environment variable GEMINI_API_KEY and from nowhere else.
+
+[model]
+provider = "gemini"
+# The model id is part of the conditions of a run: it is recorded in every run and in the report,
+# and a run directory is refused under another id. A pinned name, never a "-latest" alias, so
+# that a run's conditions cannot change under it. The owner confirms the id before the quick run.
+id = "gemini-3.5-flash"
+max_output_tokens = 8192          # for one model call; thinking tokens count against it
+timeout_seconds = 120             # for one HTTP call
+# temperature = 1.0               # left to the model unless set (a low value is not advised for
+#                                 # the newer models)
+# thinking_level = "low"          # left to the model unless set: minimal, low, medium or high
+
+# Conservative defaults for a free tier. The owner sets them to the key's tier before a run.
+[limits]
+requests_per_minute = 5
+tokens_per_minute = 100000
+requests_per_day = 200            # counted over the last 24 hours, kept across restarts
+retry_limit = 5                   # retries of one call after a 429, a 5xx or a network error
+backoff_seconds = 2.0             # first back-off when the provider gives no delay; doubles each time
+max_backoff_seconds = 60.0
+max_wait_seconds = 900.0          # a delay the provider asks for beyond this ends the run instead

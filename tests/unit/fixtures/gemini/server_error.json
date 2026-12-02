@@ -1,0 +1,12 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the documented error format: 503.",
+  "status": 503,
+  "body": {
+    "error": {
+      "code": 503,
+      "message": "The model is overloaded. Please try again later.",
+      "status": "UNAVAILABLE"
+    }
+  }
+}

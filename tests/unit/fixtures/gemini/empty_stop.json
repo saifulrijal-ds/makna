@@ -1,0 +1,21 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the documented format: a candidate that stops with no parts (an empty reply).",
+  "status": 200,
+  "body": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model"
+        },
+        "finishReason": "STOP",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 60,
+      "candidatesTokenCount": 0,
+      "totalTokenCount": 60
+    }
+  }
+}
