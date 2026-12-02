@@ -9,6 +9,7 @@ import logging
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import anyio.to_thread
@@ -153,3 +154,19 @@ def codepoints(value: str) -> str:
     (the letter, then `<U+0430>`), for the part of a changed line that differs: a Cyrillic letter
     in a Latin word looks the same, so the page says what it is. Run it after `visible`."""
     return "".join(char if ord(char) < 0x80 else f"{char}<U+{ord(char):04X}>" for char in value)
+
+
+def utc_text(moment: datetime) -> str:
+    """A time of the database as UTC text, whatever time zone the database session used."""
+    if moment.tzinfo is None:  # a time without a zone is read as UTC (the column keeps zones)
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def visible_lines(value: object) -> str:
+    """`value` with `visible` applied to each line and the newlines kept: for a block of
+    pretty-printed JSON, whose own newlines are structure and whose strings hold none (JSON
+    writes a newline inside a string as an escape). Any other break character is marked as
+    `visible` does. It is the filter `visible_lines` of the page templates."""
+    text = value if isinstance(value, str) else str(value)
+    return "\n".join(visible(line) for line in text.split("\n"))

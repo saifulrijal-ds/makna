@@ -77,6 +77,7 @@ def test_the_four_services_are_the_public_surface_of_services() -> None:
         "compile_query",
         "resolve",  # the test bench's resolver (WP-20)
         "refuse_input",  # the log row of a call the interface refused (section 14)
+        "tool_calls",  # the tool-call log page (WP-19C)
         "dispose",
     }
 

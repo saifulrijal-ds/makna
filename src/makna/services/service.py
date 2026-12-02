@@ -47,8 +47,10 @@ from makna.search.hybrid import HybridSearch, SearchError
 from makna.services import accounts, objects, permissions
 from makna.services.accounts import AccountStore
 from makna.services.approval import ApprovalSettings
+from makna.services.call_reader import DEFAULT_CALL_PAGE, ToolCallPage, read_tool_calls
 from makna.services.caller import Caller
 from makna.services.calllog import CallLog, CallState
+from makna.services.catalog_admin import CatalogAdmin, CatalogSyncConfig
 from makna.services.definitions import DefinitionReader
 from makna.services.derive import make_derive, personal_column_issue
 from makna.services.discovery import Discovery
@@ -108,6 +110,7 @@ class Services:
         search_settings: SearchSettings | None = None,
         definitions_repo: str | None = None,
         approval: ApprovalSettings | None = None,
+        catalog_sync: CatalogSyncConfig | None = None,
     ) -> None:
         if dialect not in SUPPORTED_DIALECTS:
             raise ValueError(
@@ -134,6 +137,9 @@ class Services:
             policy=policy,
             dialect=dialect,
         )
+        self._catalog_admin = CatalogAdmin(
+            engine, self._lifecycle, definitions_repo=definitions_repo, config=catalog_sync
+        )
 
     @property
     def policy(self) -> GovernancePolicy:
@@ -152,6 +158,11 @@ class Services:
         return self._lifecycle
 
     @property
+    def catalog_admin(self) -> CatalogAdmin:
+        """The page reads and the two sync buttons of `/admin/catalog` (WP-19C); admin only."""
+        return self._catalog_admin
+
+    @property
     def discovery(self) -> Discovery:
         """The reads the discovery pages need besides the four services (WP-17)."""
         return self._discovery
@@ -163,6 +174,24 @@ class Services:
     def dispose(self) -> None:
         """Release the database connections."""
         self._engine.dispose()
+
+    # --- the log pages (WP-19C) -----------------------------------------------------------
+
+    def tool_calls(
+        self,
+        caller: Caller,
+        *,
+        tool: str | None = None,
+        status: str | None = None,
+        before: int | None = None,
+        size: int = DEFAULT_CALL_PAGE,
+    ) -> ToolCallPage:
+        """A page of `tool_call_log`, newest first, for `/logs/tool-calls`: approvers and admins
+        only (`PERMISSION_DENIED` for anyone else, a token included). It reads and writes no
+        row, and logs nothing (see `makna.services.call_reader`)."""
+        return read_tool_calls(
+            self._engine, caller, tool=tool, status=status, before=before, size=size
+        )
 
     # --- logging and errors --------------------------------------------------------------
 

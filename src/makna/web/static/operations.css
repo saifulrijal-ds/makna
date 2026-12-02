@@ -1,0 +1,48 @@
+/* The tool-call log and the catalog administration pages of WP-19C. */
+table.calls,
+table.runs,
+table.issues,
+table.intents {
+  font-size: 0.875rem;
+}
+
+table.calls td,
+table.issues td,
+table.intents td {
+  vertical-align: top;
+}
+
+table.calls tr.detail td {
+  border-top: 0;
+}
+
+pre.json {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 24rem;
+  overflow: auto;
+  margin-bottom: 0.5rem;
+}
+
+td[data-field="message"],
+td[data-field="part"],
+td[data-field="who"] {
+  overflow-wrap: anywhere;
+  max-width: 24rem;
+}
+
+form.sync-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+form.sync-buttons button {
+  width: auto;
+}
+
+dl.summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}

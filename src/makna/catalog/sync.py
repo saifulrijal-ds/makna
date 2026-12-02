@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Connection, Engine, delete, insert, select, update
+from sqlalchemy import Connection, Engine, delete, func, insert, select, update
 
 from makna.catalog import references
 from makna.catalog.base import CatalogConnector, ConnectorError
@@ -30,6 +30,19 @@ from makna.index.tables import (
 from makna.model.catalog import CatalogColumn, CatalogDataset, CatalogGlossaryTerm
 from makna.model.definitions import Entity, GlossaryTerm
 from makna.model.sensitivity import derive_from_tags
+
+SYNC_LOCK_KEY = 0x4D414B4E41434154
+"""The key of the session-level advisory lock of a catalog sync (the bytes of `MAKNACAT`).
+It is not the key of the definition store (`store.ADVISORY_LOCK_KEY`): a catalog sync and a
+definition change do not wait for each other."""
+BUSY_MESSAGE = "a catalog sync is already running"
+
+
+class SyncBusy(Exception):
+    """Another catalog sync holds the lock. Nothing was read or written."""
+
+    def __init__(self) -> None:
+        super().__init__(BUSY_MESSAGE)
 
 
 @dataclass
@@ -283,24 +296,77 @@ def sync_catalog(
 ) -> SyncResult:
     """Sync one source into the catalog tables, in one transaction.
 
-    The connector is read in full before the database is touched, so a connector error leaves
-    everything as it was. When `entities` is given, the reference check (R01 to R04) runs
-    against the new copy and its counts go into the summary; without it, issues are not touched.
+    The connector is read in full before the copy is touched, so a connector error leaves
+    everything as it was. A **session-level** advisory lock (`SYNC_LOCK_KEY`) on a connection of
+    its own is taken first and released on every path: while another sync holds it, this one
+    raises `SyncBusy` and reads nothing. No transaction is open while the source is read (a slow
+    source would otherwise pin the database's `xmin` for as long as it likes); the copy is
+    written in one short transaction. A process that dies loses the lock with its connection.
+    When `entities` is given, the reference check (R01 to R04) runs against the new copy and its
+    counts go into the summary; without it, issues are not touched.
     `unreadable_objects` maps object ids to the definition files that failed to load; their open
     issues are left as they are and the result carries a warning for each.
     """
-    connector.check()
-    datasets = list(connector.list_datasets())
-    terms = list(connector.list_glossary_terms())
-    started = datetime.now(UTC)
     unreadable = dict(unreadable_objects or {})
     warnings = tuple(
         f"definition file {path} is not valid; reference issues of {object_id} left unchanged"
         for object_id, path in unreadable.items()
     )
+    guard = engine.connect()
+    try:
+        got = guard.execute(select(func.pg_try_advisory_lock(SYNC_LOCK_KEY))).scalar_one()
+        guard.commit()  # the session lock stays; no transaction is open while the source is read
+        if not got:
+            raise SyncBusy
+        try:
+            connector.check()
+            datasets = list(connector.list_datasets())
+            terms = list(connector.list_glossary_terms())
+            # The copy is written on the connection that holds the lock: if that connection was
+            # lost while the source was read (for example by `idle_session_timeout`), the lock is
+            # gone and the write fails, so a sync never reports success without its lock.
+            return _write(
+                guard,
+                connector,
+                datasets,
+                terms,
+                tag_map,
+                entities,
+                glossary_terms,
+                unreadable,
+                warnings,
+                record_unchanged,
+            )
+        finally:
+            try:
+                guard.rollback()
+                guard.execute(select(func.pg_advisory_unlock(SYNC_LOCK_KEY)))
+                guard.commit()
+            except Exception:
+                guard.invalidate()  # closing the real connection drops the lock
+            except BaseException:
+                guard.invalidate()  # never back to the pool still holding the lock
+                raise
+    finally:
+        guard.close()
+
+
+def _write(
+    connection: Connection,
+    connector: CatalogConnector,
+    datasets: list[CatalogDataset],
+    terms: list[CatalogGlossaryTerm],
+    tag_map: Mapping[str, str],
+    entities: Iterable[Entity] | None,
+    glossary_terms: Iterable[GlossaryTerm] | None,
+    unreadable: dict[str, str],
+    warnings: tuple[str, ...],
+    record_unchanged: bool,
+) -> SyncResult:
     summary = SyncSummary()
     run_id: int | None = None
-    with engine.begin() as connection:
+    started = datetime.now(UTC)
+    with connection.begin():
         source_id = connection.execute(
             select(catalog_source.c.id).where(catalog_source.c.name == connector.name)
         ).scalar_one_or_none()

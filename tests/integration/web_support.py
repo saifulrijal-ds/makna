@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import secrets
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
@@ -38,6 +39,7 @@ def make_settings(
     development: bool = False,
     secret_key: str = SECRET_KEY,
     definitions_repo: str | None = None,
+    catalog_file: Path | str | None = None,
 ) -> Settings:
     text = url if isinstance(url, str) else url.render_as_string(hide_password=False)
     return Settings.model_validate(
@@ -48,15 +50,25 @@ def make_settings(
             "mcp": {"allowed_hosts": [HOST]},
             "web": {"development": development},
             **({"definitions_repo": definitions_repo} if definitions_repo else {}),
+            **({"catalog": {"file": str(catalog_file)}} if catalog_file else {}),
         }
     )
 
 
 def make_app(
-    url: URL | str, *, development: bool = False, definitions_repo: str | None = None
+    url: URL | str,
+    *,
+    development: bool = False,
+    definitions_repo: str | None = None,
+    catalog_file: Path | str | None = None,
 ) -> FastAPI:
     return create_app(
-        make_settings(url, development=development, definitions_repo=definitions_repo)
+        make_settings(
+            url,
+            development=development,
+            definitions_repo=definitions_repo,
+            catalog_file=catalog_file,
+        )
     )
 
 
@@ -122,3 +134,14 @@ def plant(client: TestClient, name: str, value: str) -> None:
     """Put a cookie into the client's jar as the browser would hold it for the application, so a
     cookie the application sets later replaces it instead of sitting beside it."""
     client.cookies.set(name, value, domain=f"{HOST}.local", path="/")
+
+
+def followed(client: Any, response: Any) -> tuple[str, Any]:
+    """The answer of a button of `/admin/catalog`: it must be a 303 back to the page (post,
+    redirect, get), so a reload repeats a GET. Returns the address and the page it leads to."""
+    assert response.status_code == 303, (response.status_code, response.text[:300])
+    location = response.headers["location"]
+    assert location.startswith("/admin/catalog?"), location
+    page = client.get(location)
+    assert page.status_code == 200
+    return location, page

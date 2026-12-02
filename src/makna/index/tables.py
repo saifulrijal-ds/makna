@@ -270,6 +270,8 @@ tool_call_log = Table(
     Column("error_code", Text),
     Column("duration_ms", Integer),
     Index("ix_tool_call_log_at", "at"),
+    Index("ix_tool_call_log_tool_id", "tool", "id"),
+    Index("ix_tool_call_log_status_id", "status", "id"),
 )
 
 TABLE_NAMES = tuple(sorted(metadata.tables))
