@@ -24,9 +24,11 @@ REPORTS_ROOT = Path(__file__).resolve().parents[1] / "reports"
 
 
 def _components(path: Path) -> list[Path]:
-    """`path` itself, its directory, and, when it lies under `REPORTS_ROOT` (judged by its text,
-    links not followed), every directory from `REPORTS_ROOT` down to it."""
-    found = [path.parent, path]
+    """`path` itself, its directory, `REPORTS_ROOT` and `REPORTS_ROOT/agent` always (so a path
+    given through a linked checkout cannot pass a linked `evals/reports`), and, when `path` lies
+    under `REPORTS_ROOT` (judged by its text, links not followed), every directory from
+    `REPORTS_ROOT` down to it."""
+    found = [REPORTS_ROOT, REPORTS_ROOT / "agent", path.parent, path]
     absolute = Path(os.path.abspath(path))
     try:
         below = absolute.relative_to(REPORTS_ROOT)

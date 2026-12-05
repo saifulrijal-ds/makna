@@ -195,3 +195,26 @@ def test_the_reports_directory_of_the_option_may_not_be_a_link_either(
     assert cli.main([*args, "--reports-dir", str(tmp_path / "reports")]) == 2
     assert "reports on the way to the run directory is a link" in capsys.readouterr().err
     assert list(elsewhere.iterdir()) == []
+
+
+def test_a_linked_reports_root_is_refused_whatever_path_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The safety re-review of fix round 3, G1: a path given through a linked checkout does not
+    lie under `REPORTS_ROOT` by its text, so `evals/reports` and `evals/reports/agent` are
+    checked whatever the path."""
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "agent").mkdir(parents=True)
+    reports = tmp_path / "repo" / "reports"
+    reports.parent.mkdir()
+    monkeypatch.setattr(files, "REPORTS_ROOT", reports)
+    run_file = tmp_path / "alias" / "reports" / "agent" / "r" / RUNS_FILE
+    reports.symlink_to(elsewhere)
+    with pytest.raises(SetupError, match="reports on the way to the run directory is a link"):
+        files.write_text_atomic(run_file, "x")
+    reports.unlink()
+    reports.mkdir()
+    (reports / "agent").symlink_to(elsewhere / "agent")
+    with pytest.raises(SetupError, match="agent on the way to the run directory is a link"):
+        files.check_not_link(run_file)
+    assert list((elsewhere / "agent").iterdir()) == []
