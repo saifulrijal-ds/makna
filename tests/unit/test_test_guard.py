@@ -75,3 +75,39 @@ def test_another_host_is_not_touched_by_the_guard() -> None:
     assert not is_gemini_host("example.com") and not is_gemini_host("localhost")
     with pytest.raises(httpx.ConnectError):  # a closed local port: a real attempt, no guard
         httpx.Client(timeout=2).get("http://127.0.0.1:9/")
+
+
+def test_urllib_request_and_http_client_are_stopped_at_the_socket() -> None:
+    import http.client
+    import urllib.request
+
+    with pytest.raises(AssertionError, match=MESSAGE):
+        urllib.request.urlopen(URL, timeout=1)  # noqa: S310
+    with pytest.raises(AssertionError, match=MESSAGE):
+        connection = http.client.HTTPSConnection(HOST, timeout=1)
+        connection.request("POST", "/v1beta/models/x:generateContent")
+    with pytest.raises(AssertionError, match=MESSAGE):
+        http.client.HTTPConnection(f"{HOST.upper()}.", timeout=1).request("GET", "/")
+
+
+def test_the_socket_module_is_guarded_for_every_way_to_reach_the_host() -> None:
+    import socket
+
+    for attempt in (
+        lambda: socket.getaddrinfo(HOST, 443),
+        lambda: socket.getaddrinfo(HOST.encode(), 443),
+        lambda: socket.getaddrinfo(f"{HOST.upper()}.", 443),
+        lambda: socket.create_connection((HOST, 443), timeout=1),
+        lambda: socket.gethostbyname(HOST),
+        lambda: socket.gethostbyname_ex(HOST),
+    ):
+        with pytest.raises(AssertionError, match=MESSAGE):
+            attempt()
+
+
+def test_the_socket_guard_leaves_other_hosts_alone() -> None:
+    import socket
+
+    assert socket.getaddrinfo("127.0.0.1", 80)
+    with pytest.raises(OSError):  # a closed local port: a real attempt, no guard
+        socket.create_connection(("127.0.0.1", 9), timeout=2)
