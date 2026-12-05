@@ -20,6 +20,7 @@ from evals.agent.model import HarnessError, SetupError
 from evals.agent.tools import (
     CLIPPED,
     ERROR_LIMIT,
+    FETCH_BATCH,
     SQL_ROW_LIMIT,
     SQL_TIMEOUT_SECONDS,
     SqlTool,
@@ -292,22 +293,27 @@ def test_a_database_without_the_sample_tables_or_one_that_cannot_be_reached_is_r
 
 
 def peak_memory_mb(world: EngineWorld, statement: str) -> tuple[int, str]:
-    """The growth of the peak resident memory of a fresh process (in MB) over one `run_sql` call,
-    and the start of its result. The growth, not the peak: a process started from a big one (a
-    test run) keeps the parent's peak."""
+    """The growth of the peak resident memory (in MB) of a fresh process over one `run_sql` call,
+    and the start of its result. The peak is read from `VmHWM` after it was reset through
+    `/proc/self/clear_refs` (a process started from a big one, a test run, would otherwise keep
+    the parent's peak and hide any growth below it). Linux only."""
     import os
     import subprocess
     import sys
     from pathlib import Path
 
+    if not os.access("/proc/self/clear_refs", os.W_OK):
+        pytest.skip("the peak memory of a process can only be measured on Linux")
     root = Path(__file__).resolve().parents[2]
     code = (
-        "import os, resource\n"
+        "import os\n"
         "from evals.agent.tools import SqlTool\n"
         "def mb():\n"
-        "    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024\n"
+        "    line = [x for x in open('/proc/self/status') if x.startswith('VmHWM')][0]\n"
+        "    return int(line.split()[1]) // 1024\n"
         "tool = SqlTool(os.environ['URL'])\n"
         "tool.run('SELECT 1')\n"  # imports and the first connection are in the baseline
+        "open('/proc/self/clear_refs', 'w').write('5')\n"
         "base = mb()\n"
         "text = tool.run(os.environ['STATEMENT'])\n"
         "print(mb() - base, text[:120].replace(chr(10), ' '))\n"
@@ -326,16 +332,18 @@ def peak_memory_mb(world: EngineWorld, statement: str) -> tuple[int, str]:
     return int(peak), text
 
 
-MEMORY_BOUND_MB = 150
-"""Measured growth on the statements below: 2 to 67 MB. Before the bound was set on the server, a
-200 MB value took 765 MB and 40 values of 20 MB took 2.7 GB."""
+MEMORY_BOUND_MB = 30
+"""Measured growth of the peak on the statements below: 0 to 3 MB. Before the bound was set on
+the server, a 200 MB value took 765 MB and 40 values of 20 MB took 2.7 GB; before the rows were
+read in batches, 3000 rows of 20,000 four-byte characters took 153 MB more than a call that
+returns nothing."""
 
 
 @pytest.mark.parametrize(
     "statement",
     [
         "SELECT repeat('x', 200000000)",
-        "SELECT repeat('x', 20000000) FROM generate_series(1, 40)",
+        "SELECT g, repeat(chr(128512), 20000) FROM generate_series(1, 3000) AS g",
         "SELECT g, repeat('y', 15000) FROM generate_series(1, 5000) AS g",
     ],
 )
@@ -347,23 +355,41 @@ def test_the_memory_of_a_call_is_bounded_whatever_a_value_holds(
     assert '"truncated":true' in text or '"rows"' in text
 
 
-def test_at_most_the_row_limit_plus_one_rows_are_fetched_and_each_is_cut_on_the_server(
+def test_rows_are_read_in_small_batches_and_reading_stops_once_the_text_is_too_long(
     world: EngineWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """At most one batch beyond the bound is held, even when every character takes 4 bytes."""
     asked: list[int] = []
+    held: list[int] = []
     real = psycopg.ServerCursor.fetchmany
 
     def spy(self: Any, size: int) -> Any:
         asked.append(size)
         rows = real(self, size)
-        assert len(rows) <= SQL_ROW_LIMIT + 1
+        assert len(rows) <= size <= FETCH_BATCH
         assert all(len(row[0]) <= 20_001 for row in rows)  # the cut happened before the fetch
+        held.append(sum(len(row[0].encode()) for row in rows))
         return rows
 
     monkeypatch.setattr(psycopg.ServerCursor, "fetchmany", spy)
     tool = SqlTool(world.reader_url)
+    # every row is longer than the whole result: one batch is read, and no more
     body = result(tool.run("SELECT g, repeat('z', 50000) FROM generate_series(1, 3000) AS g"))
-    assert asked == [SQL_ROW_LIMIT + 1] and body["truncated"] is True
+    assert asked == [FETCH_BATCH] and body["truncated"] is True and body["row_count"] == 0
+    # rows of 4-byte characters, 4000 characters each: the bound is reached after 6 rows, and
+    # the read stops at the end of that batch, which holds at most 25 rows
+    asked.clear()
+    held.clear()
+    body = result(
+        tool.run("SELECT g, repeat(chr(128512), 4000) FROM generate_series(1, 3000) AS g")
+    )
+    assert asked == [FETCH_BATCH] and body["truncated"] is True and body["row_count"] >= 1
+    assert max(held) < 25 * 4 * 4010  # under 400 KB held, not 1001 rows of 16 KB
+    # a result that fits is read to its end, and the row limit is still 1000 + 1
+    asked.clear()
+    body = result(tool.run("SELECT g FROM generate_series(1, 5000) AS g"))
+    assert body["row_count"] == SQL_ROW_LIMIT and body["truncated"] is True
+    assert sum(asked) == SQL_ROW_LIMIT + 1 and max(asked) == FETCH_BATCH
 
 
 def test_a_statement_nested_500_deep_is_run_and_does_not_crash_the_harness(
