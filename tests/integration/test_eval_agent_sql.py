@@ -445,14 +445,17 @@ def test_the_statements_of_the_role_script_stop_a_sort_spill_and_a_logical_messa
         Path(__file__).resolve().parents[2] / "deploy" / "postgres-init" / "01-roles.sh"
     ).read_text()
     alter = re.search(r"^ALTER ROLE lending_reader SET temp_file_limit = '256MB';$", text, re.M)
-    revokes = re.findall(r"^REVOKE EXECUTE ON FUNCTION .*pg_logical_emit_message.*;$", text, re.M)
-    assert alter is not None and len(revokes) == 2
+    # the revoke is a DO block over pg_proc, so it names no argument list (PostgreSQL 17 has
+    # fewer forms than 16)
+    block = re.search(r"^DO \$\$\n.*?pg_logical_emit_message.*?^END \$\$;$", text, re.M | re.S)
+    assert alter is not None and block is not None
+    assert "pg_logical_emit_message(" not in block.group(0)
     with extra_role(world, ()) as url:
         name = url.split("//", 1)[1].split(":", 1)[0]
         with psycopg.connect(world.admin_url, autocommit=True) as connection:
             connection.execute(alter.group(0).replace("lending_reader", name))
-            for statement in revokes:
-                connection.execute(statement)
+            connection.execute(block.group(0))
+            connection.execute(block.group(0))  # idempotent
         tool = SqlTool(url)
         body = result(tool.run("SELECT pg_logical_emit_message(false, 'a', 'b')"))
         assert "permission denied" in body["error"]
@@ -463,10 +466,10 @@ def test_the_statements_of_the_role_script_stop_a_sort_spill_and_a_logical_messa
         assert "temp_file_limit" in result(SqlTool(url, timeout_seconds=60).run(spill))["error"]
     with psycopg.connect(world.admin_url, autocommit=True) as connection:  # as it was
         connection.execute(
-            "GRANT EXECUTE ON FUNCTION "
-            "pg_catalog.pg_logical_emit_message(boolean, text, text) TO PUBLIC"
-        )
-        connection.execute(
-            "GRANT EXECUTE ON FUNCTION "
-            "pg_catalog.pg_logical_emit_message(boolean, text, bytea) TO PUBLIC"
+            "DO $$ DECLARE f regprocedure; BEGIN "
+            "FOR f IN SELECT p.oid::regprocedure FROM pg_proc p "
+            "WHERE p.proname = 'pg_logical_emit_message' "
+            "AND p.pronamespace = 'pg_catalog'::regnamespace LOOP "
+            "EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO PUBLIC', f); "
+            "END LOOP; END $$"
         )

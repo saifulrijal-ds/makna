@@ -37,8 +37,17 @@ CREATE EXTENSION IF NOT EXISTS vector;
 \connect lending
 -- pg_logical_emit_message writes to the WAL even in a read-only transaction and is executable by
 -- everyone by default; nobody in this database needs it.
-REVOKE EXECUTE ON FUNCTION pg_catalog.pg_logical_emit_message(boolean, text, text) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION pg_catalog.pg_logical_emit_message(boolean, text, bytea) FROM PUBLIC;
+-- The argument lists differ between versions (PostgreSQL 17 has no 3-argument forms), so revoke
+-- whatever forms exist.
+DO $$
+DECLARE f regprocedure;
+BEGIN
+  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
+           WHERE p.proname = 'pg_logical_emit_message' AND p.pronamespace = 'pg_catalog'::regnamespace
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+  END LOOP;
+END $$;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA core AUTHORIZATION lending_loader;
 GRANT USAGE ON SCHEMA core TO lending_reader;

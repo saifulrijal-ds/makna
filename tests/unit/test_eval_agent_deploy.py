@@ -13,13 +13,12 @@ SCRIPT = Path(__file__).resolve().parents[2] / "deploy" / "postgres-init" / "01-
 def test_the_reader_has_a_temp_file_limit_and_nobody_can_emit_logical_messages() -> None:
     text = SCRIPT.read_text()
     assert "ALTER ROLE lending_reader SET temp_file_limit = '256MB';" in text
-    for signature in ("boolean, text, text", "boolean, text, bytea"):
-        assert (
-            f"REVOKE EXECUTE ON FUNCTION pg_catalog.pg_logical_emit_message({signature}) "
-            "FROM PUBLIC;"
-        ) in text
+    # no argument list is named: PostgreSQL 17 has fewer forms of the function than 16
+    assert "pg_catalog.pg_logical_emit_message(" not in text
+    assert "p.proname = 'pg_logical_emit_message'" in text
+    assert "REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC" in text
     # privileges on a function are kept for each database: the revoke runs in `lending`
-    assert text.index("\\connect lending") < text.index("REVOKE EXECUTE ON FUNCTION")
+    assert text.index("\\connect lending") < text.index("pg_logical_emit_message")
     assert text.index("ALTER ROLE lending_reader SET temp_file_limit") < text.index(
         "\\connect makna"
     )
