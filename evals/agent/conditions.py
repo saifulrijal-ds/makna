@@ -1,7 +1,8 @@
 """The conditions a set of runs is made under (docs/EVALS.md section 5.5): the model id, the
-prompt, the tools of both arms and the golden set, as four hashes (`record.conditions_hash`)
-that every run carries. `conditions.json` in the run directory keeps the four, and the generation
-settings, so that a restart under another condition is refused by name before any model call.
+prompt, the tools of both arms, the golden set and the sample data (seed, scale, customers, digest
+of the personal columns), as five hashes (`record.conditions_hash`) that every run carries.
+`conditions.json` in the run directory keeps them, and the generation settings, so that a restart
+under another condition is refused by name before any model call.
 """
 
 from __future__ import annotations
@@ -44,6 +45,19 @@ def tools_hash(
     )
 
 
+def stored_hash(stored: Mapping[str, Any]) -> str:
+    """The `conditions` hash of the fields `conditions.json` keeps (`Conditions.as_stored`).
+    Raises `KeyError` or `TypeError` when one is missing."""
+    data = stored["data"]
+    return conditions_hash(
+        model_id=stored["model_id"],
+        prompt_hash=stored["prompt_hash"],
+        tools_hash=stored["tools_hash"],
+        golden_hash=stored["golden_hash"],
+        data_hash="" if data is None else _digest(data),
+    )
+
+
 def golden_hash(questions_file: Path = QUESTIONS_FILE, expected_dir: Path = EXPECTED_DIR) -> str:
     """The hash of the golden set: the questions file and every expected CSV (they decide the
     score, so a re-frozen file is another golden set)."""
@@ -62,25 +76,25 @@ class Conditions:
     settings: Mapping[str, Any]
     data: Mapping[str, Any] | None = None
     """The sample data the personal data scan was built from and checked against (seed, scale,
-    number of customers, digest of their `national_id` values; `dataset.py`)."""
+    number of customers, digest of the rows of their personal columns; `dataset.py`)."""
 
     @property
     def hash(self) -> str:
-        return conditions_hash(
-            model_id=self.model_id,
-            prompt_hash=self.prompt_hash,
-            tools_hash=self.tools_hash,
-            golden_hash=self.golden_hash,
-        )
+        return stored_hash(self.as_stored())
 
-    def as_json(self) -> dict[str, Any]:
+    def as_stored(self) -> dict[str, Any]:
         return {
             "model_id": self.model_id,
             "prompt_hash": self.prompt_hash,
             "tools_hash": self.tools_hash,
             "golden_hash": self.golden_hash,
-            "settings": dict(self.settings),
             "data": dict(self.data) if self.data is not None else None,
+        }
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            **self.as_stored(),
+            "settings": dict(self.settings),
             "conditions": self.hash,
         }
 

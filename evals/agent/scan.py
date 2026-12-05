@@ -216,11 +216,16 @@ class PersonalScan:
         return cached
 
 
-def digest_of_ids(ids: Iterable[str]) -> str:
-    """A digest of a set of `national_id` values, whatever their order (32 hex digits)."""
+def digest_of_columns(columns: Mapping[str, Sequence[str]]) -> str:
+    """A digest of the personal columns of the customers: the column names, and the rows (one
+    value of each column, as text) sorted, whatever the order of the customers (32 hex digits).
+    A change of one name, e-mail address, phone number, identity number or birth date changes it."""
     import hashlib
+    import json
 
-    text = "\n".join(sorted(ids))
+    names = sorted(columns)
+    rows = sorted(zip(*(columns[name] for name in names), strict=True)) if names else []
+    text = json.dumps([names, rows], ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 

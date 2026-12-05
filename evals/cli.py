@@ -41,7 +41,7 @@ from evals.agent.bootstrap import DEFAULT_SEED as DEFAULT_BOOTSTRAP_SEED
 from evals.agent.dataset import resolve_for_report, verify_stored_digest
 from evals.agent.golden import load_golden
 from evals.agent.model import SetupError
-from evals.agent.record import RunsFileError
+from evals.agent.record import RunsFileError, read_runs
 from evals.agent.report import report_from_runs_file
 from evals.agent.scan import generated_scan
 from evals.golden import freeze as freeze_module
@@ -271,7 +271,10 @@ def agent_report_command(args: argparse.Namespace) -> int:
     try:
         golden = load_golden()
         # the scan looks for the customers of the data the runs were made on (conditions.json)
-        seed, scale, data = resolve_for_report(runs, args.seed, args.scale, DEFAULT_SEED)
+        run_conditions = read_runs(runs)[0].conditions
+        seed, scale, data = resolve_for_report(
+            runs, args.seed, args.scale, DEFAULT_SEED, run_conditions
+        )
         scan = generated_scan(seed, scale)
         verify_stored_digest(data, scan)
         report, _, md_path = report_from_runs_file(

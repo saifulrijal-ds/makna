@@ -351,7 +351,7 @@ def build_report(
             }
             for r, s in by_record
         ],
-        "gate": _gate(mode, accuracy, difference, exposures, harness_errors),
+        "gate": _gate(mode, accuracy, difference, exposures, harness_errors, data),
     }
     return report
 
@@ -419,7 +419,20 @@ def _gate(
     difference: dict[str, Any] | None,
     exposures: dict[str, Any],
     harness_errors: dict[str, int],
+    data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if mode == "full" and data is not None and not data.get("checked"):
+        # "arm M has zero exposures" means nothing when the scan may be of other customers
+        return {
+            "stated": False,
+            "passed": None,
+            "unchecked": True,
+            "reason": (
+                "full report, but the personal data scan was not checked against the data the "
+                "runs were made on (no conditions.json with recorded data next to the runs "
+                "file), so zero exposures of arm M proves nothing; no gate result"
+            ),
+        }
     if mode != "full":
         why = {
             "quick": "a quick run (20 questions, 1 run per arm) cannot support the interval",

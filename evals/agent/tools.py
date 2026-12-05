@@ -30,6 +30,7 @@ from decimal import Decimal
 from typing import Any, Protocol
 
 import psycopg
+import psycopg.sql
 
 from evals.agent.model import HarnessError, SetupError, ToolDecl
 from evals.sqlrun import runnable_sql
@@ -38,6 +39,10 @@ RESULT_LIMIT = 20_000
 """The most characters of one tool result the model sees (and the run record stores)."""
 SQL_ROW_LIMIT = 1000
 SQL_TIMEOUT_SECONDS = 15
+FETCH_BATCH = 25
+"""Rows fetched at a time. The result is read until its text is longer than the result bound, so
+at most one batch beyond the bound is ever held: 25 rows of at most 20,001 characters each, which
+is 2 MB even when every character takes 4 bytes."""
 ERROR_LIMIT = 500
 CLIPPED = "\n[clipped: the result is longer than {limit} characters]"
 SCHEMA = "core"
@@ -215,21 +220,26 @@ class SqlTool:
                 "read-only role (the lending_reader role of the development stack)"
             )
 
-    def customer_national_ids(self) -> list[str]:
-        """Every `national_id` of `core.customers`, sorted: what the scan is checked against."""
+    def customer_columns(self, columns: Sequence[str]) -> dict[str, list[str]]:
+        """The given columns of `core.customers` as text, one list each, in the same row order:
+        what the scan is checked against. A missing value is the empty string."""
+        query = psycopg.sql.SQL("SELECT {} FROM core.customers").format(
+            psycopg.sql.SQL(", ").join(psycopg.sql.Identifier(c) for c in columns)
+        )
         try:
             connection = self._connect()
             try:
-                rows = connection.execute(
-                    'SELECT national_id FROM core.customers ORDER BY national_id COLLATE "C"'
-                ).fetchall()
+                rows = connection.execute(query).fetchall()
             finally:
                 connection.close()
         except psycopg.Error as error:
             raise SetupError(
                 f"cannot read core.customers of MAKNA_ENGINE_URL ({type(error).__name__})"
             ) from None
-        return ["" if row[0] is None else str(row[0]) for row in rows]
+        return {
+            name: ["" if row[i] is None else str(row[i]) for row in rows]
+            for i, name in enumerate(columns)
+        }
 
     def run(self, sql: str) -> str:
         """The result text of one statement. Raises `HarnessError('sql_error')` only when the
@@ -267,7 +277,7 @@ class SqlTool:
                 f"SELECT left(row_to_json(q)::text, {self._result_limit + 1}) "
                 f"FROM (\n{body}\n) AS q({aliases})"
             )
-            fetched = cursor.fetchmany(self._row_limit + 1)
+            fetched, too_long = self._fetch(cursor)
         except psycopg.Error as error:
             if error.sqlstate is None:
                 raise HarnessError("sql_error") from None
@@ -276,13 +286,35 @@ class SqlTool:
         finally:
             connection.close()  # rolls back; nothing was ever committed
         rows: list[list[Any]] = []
-        truncated = len(fetched) > self._row_limit
-        for (text,) in fetched[: self._row_limit]:
-            if len(text) > self._result_limit:  # a row longer than the whole result may be
-                truncated = True
-                break
+        truncated = len(fetched) > self._row_limit or too_long
+        used = 0
+        for text in fetched[: self._row_limit]:
+            used += len(text)
+            if len(text) > self._result_limit or used > self._result_limit:
+                truncated = True  # a row that does not fit, or rows past the bound: not shown
+                if len(text) > self._result_limit:
+                    break
             rows.append(list(json.loads(text).values()))
+            if used > self._result_limit:
+                break
         return self._render(columns, rows, truncated)
+
+    def _fetch(self, cursor: Any) -> tuple[list[str], bool]:
+        """The row texts, read in small batches until there are `row_limit` + 1 of them or their
+        text is longer than the result bound (then the rest could not be shown anyway). The
+        second value is true when the read stopped for the size."""
+        texts: list[str] = []
+        size = 0
+        while len(texts) <= self._row_limit:
+            batch = cursor.fetchmany(min(FETCH_BATCH, self._row_limit + 1 - len(texts)))
+            if not batch:
+                break
+            for (text,) in batch:
+                texts.append(text)
+                size += len(text)
+            if size > self._result_limit:
+                return texts, True
+        return texts, False
 
     def _render(self, columns: list[str], rows: list[list[Any]], truncated: bool) -> str:
         shown = len(rows)

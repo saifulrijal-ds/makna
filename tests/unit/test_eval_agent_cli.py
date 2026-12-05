@@ -4,6 +4,7 @@ only: no option takes a key, a token or a password."""
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import pytest
@@ -116,13 +117,16 @@ def test_every_tier_fails_a_test_that_would_call_the_real_gemini_api() -> None:
 
 
 def _full_runs_file(path: Path, status: str) -> None:
+    from data.generator import DEFAULT_SEED
     from evals.agent.record import dump_line
 
-    from .agent_support import golden, make_record, reply_text
+    from .agent_support import checked_manifest, golden, make_record, reply_text
 
     reply = reply_text(status)
+    recorded = checked_manifest(DEFAULT_SEED, 0.05)  # what `agent` writes next to its runs file
+    (path.parent / "conditions.json").write_text(json.dumps(recorded))
     lines = [
-        dump_line(make_record(q, arm, i, reply))
+        dump_line(make_record(q, arm, i, reply, conditions=recorded["conditions"]))
         for q in golden().order
         for i in range(3)
         for arm in ("M", "R")

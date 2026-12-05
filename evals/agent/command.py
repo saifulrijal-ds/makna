@@ -259,14 +259,19 @@ def gate_line(report: dict[str, Any]) -> str:
     """`mode: full; gate: pass`, and `gate: pass (FLAGGED: ...)` when harness errors remain."""
     gate = report["gate"]
     state = "not stated" if not gate["stated"] else ("pass" if gate["passed"] else "fail")
+    if gate.get("unchecked"):
+        state += " (the scan was not checked against the data; exit 2)"
     if gate["stated"] and gate["flagged"]:
         state += f" (FLAGGED: {gate['flag']})"
     return f"mode: {report['mode']}; gate: {state}"
 
 
 def gate_exit(report: dict[str, Any]) -> int:
-    """1 when the gate of a full run failed or is flagged (a flagged pass is not a pass)."""
+    """1 when the gate of a full run failed or is flagged (a flagged pass is not a pass), 2 when
+    the full report could not be checked against the data (it states no gate result)."""
     gate = report["gate"]
+    if gate.get("unchecked"):
+        return EXIT_SETUP
     if gate["stated"] and (not gate["passed"] or gate["flagged"]):
         return EXIT_GATE
     return EXIT_PASS
