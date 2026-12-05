@@ -9,7 +9,7 @@ import httpx
 import httpx2
 import pytest
 
-from tests.conftest import PROXY_VARIABLES, is_gemini_host
+from tests.conftest import is_gemini_host
 
 HOST = "generativelanguage.googleapis.com"
 URL = f"https://{HOST}/v1beta/models/x:generateContent"
@@ -68,7 +68,34 @@ def test_another_spelling_of_the_host_is_the_same_host(url: str) -> None:
 
 
 def test_the_proxy_variables_are_gone_so_that_a_missed_client_cannot_use_the_key_proxy() -> None:
-    assert not [name for name in PROXY_VARIABLES if name in os.environ]
+    assert not [name for name in os.environ if "proxy" in name.lower()]
+
+
+def test_a_tunnel_through_a_named_proxy_is_stopped() -> None:
+    """The safety re-review of fix round 3, G2: with a proxy named on purpose, the only name
+    looked up is the proxy's, so the tunnel itself is guarded (urllib's `ProxyHandler` uses it)."""
+    import http.client
+    import urllib.request
+
+    connection = http.client.HTTPSConnection("127.0.0.1", 9, timeout=2)
+    with pytest.raises(AssertionError, match=MESSAGE):
+        connection.set_tunnel(HOST, 443)
+    with pytest.raises(AssertionError, match=MESSAGE):
+        connection.set_tunnel(f"{HOST.upper()}.:443")
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"https": "http://127.0.0.1:9"})
+    )
+    with pytest.raises(AssertionError, match=MESSAGE):
+        opener.open(URL, timeout=2)
+
+
+def test_a_raw_socket_connection_is_stopped() -> None:
+    import socket
+
+    with socket.socket() as raw, pytest.raises(AssertionError, match=MESSAGE):
+        raw.connect((HOST, 443))
+    with socket.socket() as raw, pytest.raises(AssertionError, match=MESSAGE):
+        raw.connect_ex((HOST + ".", 443))
 
 
 def test_another_host_is_not_touched_by_the_guard() -> None:

@@ -20,14 +20,6 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 GEMINI_HOST = "generativelanguage.googleapis.com"
-PROXY_VARIABLES = (
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-)
 
 
 def is_gemini_host(host: object) -> bool:
@@ -41,11 +33,16 @@ def _never_call_the_real_gemini_api(monkeypatch: pytest.MonkeyPatch) -> None:
     Gemini host through a real transport of httpx, httpx2 (the MCP SDK's client) or urllib3
     (`requests`) fails the test, whatever the spelling of the host; so does any look-up or
     connection to it through the `socket` module (`urllib.request`, `http.client`, others). The
-    proxy variables are removed too: in the build container a proxy adds the real key to such a
-    request, so a client that this guard missed must not be able to reach it. Mock transports
-    never reach a real transport, so tests that use them are not touched."""
-    for name in PROXY_VARIABLES:
-        monkeypatch.delenv(name, raising=False)
+    variables that name a proxy (any name containing "proxy", in any case) are removed too, and a
+    tunnel or a socket connection to the Gemini host is refused: in the build container a proxy
+    adds the real key to such a request, so a client that this guard missed must not be able to
+    reach it. Mock transports never reach a real transport, so tests that use them are not
+    touched."""
+    import os
+
+    for name in list(os.environ):
+        if "proxy" in name.lower():
+            monkeypatch.delenv(name, raising=False)
 
     def refuse() -> None:
         raise AssertionError("a test tried to call the real Gemini API")
@@ -120,6 +117,30 @@ def _never_call_the_real_gemini_api(monkeypatch: pytest.MonkeyPatch) -> None:
             return _real(host)
 
         monkeypatch.setattr(socket, name, lookup_guard)
+
+    # A raw socket resolves the name inside C, so its connect is guarded too.
+    for name in ("connect", "connect_ex"):
+        real_connect = getattr(socket.socket, name)
+
+        def connect_guard(self: Any, address: Any, _real: Any = real_connect) -> Any:
+            if isinstance(address, tuple) and address and is_gemini_host(address[0]):
+                refuse()
+            return _real(self, address)
+
+        monkeypatch.setattr(socket.socket, name, connect_guard)
+
+    # A CONNECT tunnel through a proxy looks up only the proxy (urllib's `ProxyHandler` too).
+    import http.client
+
+    real_set_tunnel = http.client.HTTPConnection.set_tunnel
+
+    def set_tunnel_guard(self: Any, host: Any, *args: Any, **kwargs: Any) -> Any:
+        text = str(host)  # "host:port" is allowed when no port is given
+        if is_gemini_host(text) or (text.count(":") == 1 and is_gemini_host(text.split(":")[0])):
+            refuse()
+        return real_set_tunnel(self, host, *args, **kwargs)
+
+    monkeypatch.setattr(http.client.HTTPConnection, "set_tunnel", set_tunnel_guard)
 
 
 @pytest.fixture(autouse=True, scope="session")
