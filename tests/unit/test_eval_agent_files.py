@@ -132,3 +132,53 @@ def test_append_follows_no_link_and_creates_a_plain_file(tmp_path: Path) -> None
     with pytest.raises(SetupError):
         files.append_line(path, b"z\n")
     assert not (tmp_path / "elsewhere").exists()
+
+
+def test_a_link_anywhere_under_the_reports_directory_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`evals/reports/agent` itself, or the run directory, may be a link to somewhere else."""
+    reports = tmp_path / "reports"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    reports.mkdir()
+    monkeypatch.setattr(files, "REPORTS_ROOT", reports)
+    run_file = reports / "agent" / "full-1" / RUNS_FILE
+    (reports / "agent").symlink_to(elsewhere)  # the whole `agent` directory is a link
+    for operation in (
+        lambda: files.check_not_link(run_file),
+        lambda: files.write_text_atomic(run_file, "x"),
+        lambda: files.append_line(run_file, b"x\n"),
+    ):
+        with pytest.raises(SetupError, match="is a link"):
+            operation()
+    assert list(elsewhere.iterdir()) == []
+    (reports / "agent").unlink()
+    (reports / "agent").mkdir()
+    (reports / "agent" / "full-1").symlink_to(elsewhere)  # the run directory is a link
+    with pytest.raises(SetupError, match="is a link"):
+        files.check_not_link(run_file)
+    (reports / "agent" / "full-1").unlink()
+    files.write_text_atomic(run_file, "x")  # plain directories: fine
+    assert run_file.read_text() == "x"
+    reports.rename(tmp_path / "moved")  # `reports` itself a link
+    reports.symlink_to(tmp_path / "moved")
+    with pytest.raises(SetupError, match="is a link"):
+        files.check_not_link(run_file)
+
+
+def test_the_agent_command_refuses_a_linked_reports_directory_before_anything_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from evals import cli
+
+    reports = tmp_path / "reports"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    reports.mkdir()
+    (reports / "agent").symlink_to(elsewhere)
+    monkeypatch.setattr(files, "REPORTS_ROOT", reports)
+    monkeypatch.setattr("evals.agent.command.REPORTS_DIR", reports / "agent")
+    assert cli.main(["agent", "--model", "fake", "--quick", "--run-name", "linked"]) == 2
+    assert "is a link" in capsys.readouterr().err
+    assert list(elsewhere.iterdir()) == []

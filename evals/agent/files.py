@@ -19,14 +19,41 @@ from pathlib import Path
 
 from evals.agent.model import SetupError
 
+REPORTS_ROOT = Path(__file__).resolve().parents[1] / "reports"
+"""`evals/reports/` of this repository: what a contributor can commit run directories to."""
+
+
+def _components(path: Path) -> list[Path]:
+    """`path` itself, its directory, and, when it lies under `REPORTS_ROOT` (judged by its text,
+    links not followed), every directory from `REPORTS_ROOT` down to it."""
+    found = [path.parent, path]
+    absolute = Path(os.path.abspath(path))
+    try:
+        below = absolute.relative_to(REPORTS_ROOT)
+    except ValueError:
+        return found
+    walk = REPORTS_ROOT
+    found.append(walk)
+    for part in below.parts:
+        walk = walk / part
+        found.append(walk)
+    return found
+
 
 def check_not_link(path: Path) -> None:
-    """Raises `SetupError` when `path` or its directory is a link (also a dangling one)."""
-    for candidate in (path.parent, path):
+    """Raises `SetupError` when `path` or its directory is a link (also a dangling one), and, for
+    a path under `evals/reports/`, when any directory on the way from there is one (for example
+    `evals/reports/agent` itself, which would send every run directory somewhere else)."""
+    for candidate in _components(path):
         if candidate.is_symlink():
+            where = (
+                "in the run directory"
+                if candidate.parent == path.parent
+                else "on the way to the run directory"
+            )
             raise SetupError(
-                f"{candidate.name} in the run directory is a link; the run directory and its "
-                "files must be plain (a link could make the command read or change another file)"
+                f"{candidate.name} {where} is a link; the run directory and its files must be "
+                "plain (a link could make the command read or change another file)"
             )
 
 

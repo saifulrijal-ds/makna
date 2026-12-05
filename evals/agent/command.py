@@ -32,6 +32,7 @@ from typing import Any
 
 import httpx
 
+from evals.agent import files
 from evals.agent.conditions import Conditions, make_conditions
 from evals.agent.config import CONFIG_FILE, AgentConfig, load_config
 from evals.agent.dataset import check_against_engine, resolve_for_report
@@ -180,6 +181,7 @@ def run_agent(
     config = load_config(Path(args.config) if args.config else CONFIG_FILE)
     reports_dir = Path(args.reports_dir) if args.reports_dir else REPORTS_DIR
     run_dir = reports_dir / args.run_name
+    files.check_not_link(run_dir / RUNS_FILE)  # before anything is created or written
     model, model_id, settings = _model(args, env, config, run_dir, transport, clock, rng)
 
     engine_url = env.get(ENGINE_VARIABLE, "").strip()
