@@ -145,13 +145,12 @@ def test_a_link_anywhere_under_the_reports_directory_is_refused(
     monkeypatch.setattr(files, "REPORTS_ROOT", reports)
     run_file = reports / "agent" / "full-1" / RUNS_FILE
     (reports / "agent").symlink_to(elsewhere)  # the whole `agent` directory is a link
-    for operation in (
-        lambda: files.check_not_link(run_file),
-        lambda: files.write_text_atomic(run_file, "x"),
-        lambda: files.append_line(run_file, b"x\n"),
-    ):
-        with pytest.raises(SetupError, match="is a link"):
-            operation()
+    with pytest.raises(SetupError, match="is a link"):
+        files.check_not_link(run_file)
+    with pytest.raises(SetupError, match="is a link"):
+        files.write_text_atomic(run_file, "x")
+    with pytest.raises(SetupError, match="is a link"):
+        files.append_line(run_file, b"x\n")
     assert list(elsewhere.iterdir()) == []
     (reports / "agent").unlink()
     (reports / "agent").mkdir()
