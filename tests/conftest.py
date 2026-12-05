@@ -41,9 +41,9 @@ def _never_call_the_real_gemini_api(monkeypatch: pytest.MonkeyPatch) -> None:
     Gemini host through a real transport of httpx, httpx2 (the MCP SDK's client) or urllib3
     (`requests`) fails the test, whatever the spelling of the host; so does any look-up or
     connection to it through the `socket` module (`urllib.request`, `http.client`, others). The
-    proxy variables are removed too: in the build container a proxy adds the real key to such a request, so a client
-    that this guard missed must not be able to reach it. Mock transports never reach a real
-    transport, so tests that use them are not touched."""
+    proxy variables are removed too: in the build container a proxy adds the real key to such a
+    request, so a client that this guard missed must not be able to reach it. Mock transports
+    never reach a real transport, so tests that use them are not touched."""
     for name in PROXY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
 
