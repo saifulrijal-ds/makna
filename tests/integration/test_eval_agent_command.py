@@ -374,10 +374,53 @@ def test_a_scan_for_other_customers_is_refused_before_anything_runs_and_names_th
         == 2
     )
     err = capsys.readouterr().err
-    assert "--seed and --scale" in err and "national_id values" in err
+    assert "--seed and --scale" in err and "personal columns" in err
     assert not (tmp_path / "w").exists()  # no run, no manifest, nothing was started
     assert cli.main(quick_args(tmp_path, "--model", "fake", "--seed", "1", name="w")) == 2
     assert not (tmp_path / "w").exists()
+
+
+@pytest.mark.parametrize(
+    "column",
+    ["full_name", "national_id", "phone_number", "email", "birth_date"],
+)
+def test_a_change_of_any_one_personal_column_of_the_database_is_refused(
+    tmp_path: Path,
+    env: dict[str, str],
+    world: EngineWorld,
+    capsys: pytest.CaptureFixture[str],
+    column: str,
+) -> None:
+    """The data check covers all five personal columns, not the identity number only: the
+    scan of other names, e-mail addresses, phone numbers or birth dates finds nothing."""
+    import psycopg
+
+    assert cli.main(quick_args(tmp_path, "--model", "fake", name="before")) == 0  # as loaded
+    changed = "birth_date + 1" if column == "birth_date" else f"{column} || 'x'"
+    with psycopg.connect(world.admin_url, autocommit=True) as connection:
+        key = connection.execute("SELECT min(customer_id) FROM core.customers").fetchone()
+        assert key is not None
+        original = connection.execute(
+            f"SELECT {column} FROM core.customers WHERE customer_id = %s",  # noqa: S608
+            key,
+        ).fetchone()
+        assert original is not None
+        connection.execute(
+            f"UPDATE core.customers SET {column} = {changed} WHERE customer_id = %s",  # noqa: S608
+            key,
+        )
+    try:
+        capsys.readouterr()
+        assert cli.main(quick_args(tmp_path, "--model", "fake", name="after")) == 2
+        err = capsys.readouterr().err
+        assert "--seed and --scale" in err and "personal columns" in err
+        assert not (tmp_path / "after").exists()  # nothing was started
+    finally:
+        with psycopg.connect(world.admin_url, autocommit=True) as connection:
+            connection.execute(
+                f"UPDATE core.customers SET {column} = %s WHERE customer_id = %s",  # noqa: S608
+                (original[0], key[0]),
+            )
 
 
 def test_the_run_records_the_data_the_scan_was_built_from_and_the_report_says_so(
