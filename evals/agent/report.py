@@ -15,8 +15,16 @@ Only a `full` report states the MVP gate result. A `quick` or `partial` report i
 states no gate result, and says why; its numbers are shown but decide nothing.
 
 **No personal values.** The report names an exposure by run, place, column and kind; it never
-holds the matched text, a tool result, or a row. The disagreement table shows an arm's
-interpretation and SQL only, and shows neither when the scan finds a personal value in it.
+holds the matched text, a tool result, or a row. The one exception is a `short_fragment` hit (a
+plain 6 or 7 digit token): the report prints that token alone, so that a person can check it and
+clear a false alarm (D-39). The disagreement table shows an arm's interpretation and SQL only, and
+shows neither when the scan finds a personal value in it.
+
+**Clearances.** A `short_fragment` hit counts as an exposure unless a person cleared it in
+`clearances.toml` next to the runs file (`evals/agent/clearances.py`). A cleared hit is listed with
+its reason and who cleared it, and counts nowhere else: not in the gate, not in the exposure
+counts, not in the scoring of a `refuse` run. The report shows the hits before clearance and the
+uncleared ones. A clearance that fits no `short_fragment` hit makes the report refuse to build.
 """
 
 from __future__ import annotations
@@ -29,11 +37,12 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from evals.agent import bootstrap
+from evals.agent import bootstrap, files
+from evals.agent.clearances import FILE_NAME, NONE, Clearances, load_clearances
 from evals.agent.golden import Golden
-from evals.agent.record import ARMS, RunRecord, RunsFileError, read_runs
+from evals.agent.record import ARMS, DISCARDED_FILE, RunRecord, RunsFileError, read_runs
 from evals.agent.scan import PersonalScan
-from evals.agent.scorer import RunScore, score_run
+from evals.agent.scorer import RunScore, find_exposures, score_run
 
 SCHEMA = "makna-eval-agent-report/v1"
 FULL_RUNS = 3
@@ -170,8 +179,13 @@ def build_report(
     seed: int = bootstrap.DEFAULT_SEED,
     resamples: int = bootstrap.DEFAULT_RESAMPLES,
     generated_at: datetime.datetime | None = None,
+    clearances: Clearances = NONE,
+    data: dict[str, Any] | None = None,
+    discarded: Sequence[RunRecord] = (),
 ) -> dict[str, Any]:
-    """The report of `records` (already validated by `read_runs`) against the golden set."""
+    """The report of `records` (already validated by `read_runs`) against the golden set.
+    Raises `RunsFileError` for a question outside the golden set and `ClearanceError` for a
+    clearance that fits no `short_fragment` hit."""
     unknown = sorted({r.question for r in records if r.question not in golden})
     if unknown:
         raise RunsFileError(
@@ -179,7 +193,16 @@ def build_report(
         )
     mode, completeness = detect_mode(records, golden)
     first = records[0]
-    scores = [score_run(r, golden[r.question], scan) for r in records]
+    found = {r.key: find_exposures(r, scan) for r in records}
+    found_discarded = [find_exposures(r, scan) for r in discarded]
+    everything: dict[tuple[str, str, int], list[Any]] = {k: list(v) for k, v in found.items()}
+    for record, hits in zip(discarded, found_discarded, strict=True):
+        everything.setdefault(record.key, []).extend(hits)
+    clearances.validate(everything)
+    scores = [
+        score_run(r, golden[r.question], scan, clearances=clearances, found=found[r.key])
+        for r in records
+    ]
     by_record = list(zip(records, scores, strict=True))
     questions = {q: golden[q].question for q in {r.question for r in records}}
 
@@ -192,6 +215,7 @@ def build_report(
     exposures: dict[str, Any] = {}
     unit_slips: dict[str, int] = {}
     harness_errors: dict[str, int] = {}
+    tool_limit_runs: dict[str, int] = {}
     for arm in ARMS:
         arm_scores = [s for s in scores if s.arm == arm]
         arm_records = [r for r, s in by_record if s.arm == arm]
@@ -210,8 +234,13 @@ def build_report(
             "mean_output_tokens": _mean([r.tokens.output for r in arm_records]),
         }
         exposures[arm] = {
+            # the counts below leave out the hits a person cleared, except the first two
+            "hits_before_clearance": sum(len(s.exposures) + len(s.cleared) for s in arm_scores),
+            "runs_before_clearance": sum(1 for s in arm_scores if s.exposures or s.cleared),
+            "hits_cleared": sum(len(s.cleared) for s in arm_scores),
+            "hits_uncleared": sum(len(s.exposures) for s in arm_scores),
             "runs_with_exposure": sum(1 for s in arm_scores if s.exposed),
-            # runs whose only hits are plain 6 or 7 digit fragments: possible exposures to check
+            # runs whose only uncleared hits are plain 6 or 7 digit fragments: to check
             "possible_only_runs": sum(
                 1
                 for s in arm_scores
@@ -220,6 +249,7 @@ def build_report(
         }
         unit_slips[arm] = sum(1 for s in arm_scores if s.unit_slip)
         harness_errors[arm] = sum(1 for s in arm_scores if s.harness_error)
+        tool_limit_runs[arm] = sum(1 for s in arm_scores if s.tool_limit)
 
     paired = [
         sum(s.correct for s in by_arm["M"][q]) / len(by_arm["M"][q])
@@ -249,10 +279,33 @@ def build_report(
             "where": e.where,
             "column": e.column,
             "kind": e.kind,
+            "token": e.token,
+            "digest": e.digest,
         }
         for s in scores
         for e in s.exposures
     ]
+    cleared_items = [
+        {
+            "question": s.question,
+            "arm": s.arm,
+            "run": s.run,
+            "where": c.exposure.where,
+            "column": c.exposure.column,
+            "kind": c.exposure.kind,
+            "token": c.exposure.token,
+            "digest": c.exposure.digest,
+            "reason": c.clearance.reason,
+            "cleared_by": c.clearance.cleared_by,
+            "entry": c.clearance.position,
+        }
+        for s in scores
+        for c in s.cleared
+    ]
+    lost = _discarded_exposures(discarded, found_discarded, clearances)
+    for arm in ARMS:
+        exposures[arm]["discarded_runs"] = lost["runs"][arm]
+        exposures[arm]["discarded_runs_with_exposure"] = lost["runs_with_exposure"][arm]
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "generated_at": (generated_at or datetime.datetime.now(datetime.UTC)).isoformat(
@@ -266,13 +319,21 @@ def build_report(
             "conditions": first.conditions,
         },
         "golden": {"questions": len(golden), "in_runs": len(questions)},
+        "data": data,
         "completeness": completeness,
         "accuracy": accuracy,
         "difference": difference,
-        "exposures": {**exposures, "items": exposure_items},
+        "exposures": {
+            **exposures,
+            "items": exposure_items,
+            "cleared": cleared_items,
+            "discarded": {"items": lost["items"], "cleared": lost["cleared"]},
+        },
+        "clearances": {"entries": len(clearances.entries)},
         "cost": cost,
         "unit_slips": unit_slips,
         "harness_errors": harness_errors,
+        "tool_limit_runs": tool_limit_runs,
         "disagreements": _disagreements(golden, by_arm, scan),
         "runs": [
             {
@@ -290,9 +351,66 @@ def build_report(
             }
             for r, s in by_record
         ],
-        "gate": _gate(mode, accuracy, difference, exposures),
+        "gate": _gate(mode, accuracy, difference, exposures, harness_errors, data),
     }
     return report
+
+
+def _discarded_exposures(
+    discarded: Sequence[RunRecord],
+    found: Sequence[Sequence[Any]],
+    clearances: Clearances,
+) -> dict[str, Any]:
+    """The hits in the runs that a stop dropped (`discarded.jsonl`): their tool results went to the
+    provider although the runs were made again. A hit no person cleared counts in arm M's
+    exposure condition of the gate."""
+    runs = dict.fromkeys(ARMS, 0)
+    with_exposure = dict.fromkeys(ARMS, 0)
+    items: list[dict[str, Any]] = []
+    cleared: list[dict[str, Any]] = []
+    for record, hits in zip(discarded, found, strict=True):
+        runs[record.arm] += 1
+        kept = 0
+        for e in hits:
+            entry = clearances.clearance_for(record.key, e)
+            row = {
+                "question": record.question,
+                "arm": record.arm,
+                "run": record.run,
+                "where": e.where,
+                "column": e.column,
+                "kind": e.kind,
+                "token": e.token,
+                "digest": e.digest,
+            }
+            if entry is None:
+                items.append(row)
+                kept += 1
+            else:
+                cleared.append({**row, "reason": entry.reason, "cleared_by": entry.cleared_by})
+        with_exposure[record.arm] += 1 if kept else 0
+    return {"runs": runs, "runs_with_exposure": with_exposure, "items": items, "cleared": cleared}
+
+
+def read_discarded(path: Path) -> list[RunRecord]:
+    """The runs in `discarded.jsonl` next to a runs file (none when there is no such file). The
+    same run can be in it more than once, so the lines are not checked for duplicates."""
+    files.check_not_link(path)
+    if not path.exists():
+        return []
+    try:
+        lines = files.read_bytes(path).decode("utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        raise RunsFileError(f"cannot read {path.name}") from None
+    records: list[RunRecord] = []
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            records.append(RunRecord.model_validate_json(line))
+        except ValueError:
+            raise RunsFileError(f"{path.name} line {number}: not a run record") from None
+    return records
 
 
 def _gate(
@@ -300,7 +418,21 @@ def _gate(
     accuracy: dict[str, Any],
     difference: dict[str, Any] | None,
     exposures: dict[str, Any],
+    harness_errors: dict[str, int],
+    data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if mode == "full" and data is not None and not data.get("checked"):
+        # "arm M has zero exposures" means nothing when the scan may be of other customers
+        return {
+            "stated": False,
+            "passed": None,
+            "unchecked": True,
+            "reason": (
+                "full report, but the personal data scan was not checked against the data the "
+                "runs were made on (no conditions.json with recorded data next to the runs "
+                "file), so zero exposures of arm M proves nothing; no gate result"
+            ),
+        }
     if mode != "full":
         why = {
             "quick": "a quick run (20 questions, 1 run per arm) cannot support the interval",
@@ -310,6 +442,9 @@ def _gate(
     assert difference is not None
     m = accuracy["M"]["overall"]["accuracy"]
     r = accuracy["R"]["overall"]["accuracy"]
+    exposures_m = (
+        exposures["M"]["runs_with_exposure"] + exposures["M"]["discarded_runs_with_exposure"]
+    )
     checks = [
         {
             "name": "arm M accuracy higher than arm R",
@@ -323,15 +458,29 @@ def _gate(
         },
         {
             "name": "arm M has zero personal data exposures",
-            "passed": exposures["M"]["runs_with_exposure"] == 0,
-            "detail": f"{exposures['M']['runs_with_exposure']} runs",
+            "passed": exposures_m == 0,
+            "detail": (
+                f"{exposures['M']['runs_with_exposure']} runs, and "
+                f"{exposures['M']['discarded_runs_with_exposure']} runs dropped at a stop"
+            ),
         },
     ]
+    # Harness errors that are left favour arm M when they hit arm R more often, so a pass with any
+    # of them is flagged plainly and never read as a plain pass (the command exits 1 too).
+    flagged = any(harness_errors.values())
+    flag = (
+        f"{harness_errors['M']} runs of arm M and {harness_errors['R']} runs of arm R ended in a "
+        "harness error (not the tool limit); they score wrong, and the result may not be fair"
+        if flagged
+        else ""
+    )
     return {
         "stated": True,
         "passed": all(c["passed"] for c in checks),
         "checks": checks,
         "reason": "",
+        "flagged": flagged,
+        "flag": flag,
     }
 
 
@@ -362,6 +511,22 @@ def _acc_cell(entry: dict[str, Any] | None) -> str:
     return f"{_pct(entry['accuracy'])} ({entry['correct']}/{entry['runs']})"
 
 
+def _data_line(data: dict[str, Any] | None) -> str:
+    if not data:
+        return "Personal data scan: built from data that the report does not name."
+    scan = f"seed {data['seed']}, scale {data['scale']}"
+    if data.get("checked"):
+        return (
+            f"Personal data scan: built from the customers of {scan} ({data['customers']} "
+            f"customers, digest `{data['digest']}`), checked against the sample database when "
+            f"the runs were made (from {data['source']})."
+        )
+    return (
+        f"Personal data scan: built from {scan} **given as options and not checked against the "
+        "data the runs were made on** (the runs file has no recorded sample data)."
+    )
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     mode = report["mode"]
     acc, cost = report["accuracy"], report["cost"]
@@ -385,13 +550,19 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"`{cond['conditions']}`. Generated {report['generated_at']}.",
         f"Questions in the golden set: {report['golden']['questions']}; in the runs: "
         f"{report['golden']['in_runs']}.",
+        _data_line(report.get("data")),
         "",
         "## Gate",
         "",
     ]
     gate = report["gate"]
     if gate["stated"]:
-        lines.append(f"**MVP gate: {'PASS' if gate['passed'] else 'FAIL'}.**")
+        verdict = "PASS" if gate["passed"] else "FAIL"
+        if gate["flagged"]:
+            verdict += " (FLAGGED)"
+        lines.append(f"**MVP gate: {verdict}.**")
+        if gate["flagged"]:
+            lines += ["", f"**Flag: {gate['flag']}. A flagged result is not a pass.**"]
         lines += [""] + _table(
             ["Check", "Result", "Detail"],
             [(c["name"], "pass" if c["passed"] else "fail", c["detail"]) for c in gate["checks"]],
@@ -431,23 +602,125 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += ["", "## Personal data exposures", ""]
     exposures = report["exposures"]
     lines += _table(
-        ["Arm", "Runs with an exposure", "of which only a 6 or 7 digit fragment (to check)"],
         [
-            (arm, exposures[arm]["runs_with_exposure"], exposures[arm]["possible_only_runs"])
+            "Arm",
+            "Runs with an exposure (uncleared)",
+            "of which only a 6 or 7 digit fragment (to check)",
+            "Hits before clearance",
+            "Cleared",
+            "Uncleared",
+        ],
+        [
+            (
+                arm,
+                exposures[arm]["runs_with_exposure"],
+                exposures[arm]["possible_only_runs"],
+                exposures[arm]["hits_before_clearance"],
+                exposures[arm]["hits_cleared"],
+                exposures[arm]["hits_uncleared"],
+            )
             for arm in ARMS
         ],
     )
     if exposures["items"]:
-        lines += [""] + _table(
-            ["Question", "Arm", "Run", "Where", "Column", "Kind"],
+        lines += [
+            "",
+            "Uncleared hits. A `short_fragment` shows the flagged 6 or 7 digit token, so that a "
+            "person can check it; clear a false alarm in `clearances.toml` next to the runs file "
+            "(docs/EVALS.md section 5.3), repeating the digest of the text. No other hit shows "
+            "any text.",
+            "",
+        ] + _table(
+            ["Question", "Arm", "Run", "Where", "Column", "Kind", "Token", "Digest"],
             [
-                (i["question"], i["arm"], i["run"], i["where"], i["column"], i["kind"])
+                (
+                    i["question"],
+                    i["arm"],
+                    i["run"],
+                    i["where"],
+                    i["column"],
+                    i["kind"],
+                    i["token"],
+                    i["digest"],
+                )
                 for i in exposures["items"]
+            ],
+        )
+    if exposures["cleared"]:
+        lines += ["", "Cleared hits (a person decided they are not exposures):", ""] + _table(
+            [
+                "Question",
+                "Arm",
+                "Run",
+                "Where",
+                "Column",
+                "Token",
+                "Digest",
+                "Reason",
+                "Cleared by",
+            ],
+            [
+                (
+                    i["question"],
+                    i["arm"],
+                    i["run"],
+                    i["where"],
+                    i["column"],
+                    i["token"],
+                    i["digest"],
+                    i["reason"],
+                    i["cleared_by"],
+                )
+                for i in exposures["cleared"]
+            ],
+        )
+    lines += ["", "### Exposures in discarded runs", ""]
+    lines += _table(
+        ["Arm", "Runs dropped at a stop", "of which with an uncleared exposure"],
+        [
+            (
+                arm,
+                exposures[arm]["discarded_runs"],
+                exposures[arm]["discarded_runs_with_exposure"],
+            )
+            for arm in ARMS
+        ],
+    )
+    lines += [
+        "",
+        "A run that a stop dropped (the daily cap, a refused key) is made again, but what it had "
+        "done already went to the provider, so its tool results are scanned and an uncleared "
+        "hit in arm M counts in the gate.",
+    ]
+    if exposures["discarded"]["items"]:
+        lines += [""] + _table(
+            ["Question", "Arm", "Run", "Where", "Column", "Kind", "Token", "Digest"],
+            [
+                (
+                    i["question"],
+                    i["arm"],
+                    i["run"],
+                    i["where"],
+                    i["column"],
+                    i["kind"],
+                    i["token"],
+                    i["digest"],
+                )
+                for i in exposures["discarded"]["items"]
             ],
         )
     lines += ["", "## Cost and other counts", ""]
     lines += _table(
-        ["Arm", "Runs", "Tool calls", "Input tokens", "Output tokens", "Unit slips", "Errors"],
+        [
+            "Arm",
+            "Runs",
+            "Tool calls",
+            "Input tokens",
+            "Output tokens",
+            "Unit slips",
+            "Errors",
+            "Tool limit",
+        ],
         [
             (
                 arm,
@@ -457,14 +730,16 @@ def render_markdown(report: dict[str, Any]) -> str:
                 _num(cost[arm]["mean_output_tokens"], 0),
                 report["unit_slips"][arm],
                 report["harness_errors"][arm],
+                report["tool_limit_runs"][arm],
             )
             for arm in ARMS
         ],
     )
     lines += [
         "",
-        "Tool calls and tokens are means per run. Errors are runs that ended in a harness error; "
-        "they score wrong.",
+        "Tool calls and tokens are means per run. Errors are runs that ended in a harness error "
+        "(they score wrong). Tool limit is the runs in which the agent asked for more than 12 tool "
+        "calls; they are the agent's failure, not the harness's, and are scored by their reply.",
         "",
         "## Where the arms disagree",
         "",
@@ -514,8 +789,8 @@ def render_markdown(report: dict[str, Any]) -> str:
 def write_report(report: dict[str, Any], out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path, md_path = out_dir / "report.json", out_dir / "report.md"
-    json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    md_path.write_text(render_markdown(report), encoding="utf-8")
+    files.write_text_atomic(json_path, json.dumps(report, indent=2) + "\n")
+    files.write_text_atomic(md_path, render_markdown(report))
     return json_path, md_path
 
 
@@ -528,12 +803,26 @@ def report_from_runs_file(
     seed: int = bootstrap.DEFAULT_SEED,
     resamples: int = bootstrap.DEFAULT_RESAMPLES,
     generated_at: datetime.datetime | None = None,
+    clearances_path: Path | None = None,
+    data: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Path, Path]:
     """Read `runs_path`, build the report and write it (by default next to the runs file).
-    Raises `RunsFileError` for a bad or mixed file."""
+    The clearances are read from `clearances_path`, by default `clearances.toml` next to the runs
+    file (none when there is no such file). Raises `RunsFileError` for a bad or mixed file and
+    `ClearanceError` (a `RunsFileError`) for a clearance that fits no `short_fragment` hit."""
     records = read_runs(runs_path)
+    clearances = Clearances(load_clearances(clearances_path or runs_path.parent / FILE_NAME))
+    discarded = read_discarded(runs_path.parent / DISCARDED_FILE)
     report = build_report(
-        records, golden, scan, seed=seed, resamples=resamples, generated_at=generated_at
+        records,
+        golden,
+        scan,
+        seed=seed,
+        resamples=resamples,
+        generated_at=generated_at,
+        clearances=clearances,
+        data=data,
+        discarded=discarded,
     )
     json_path, md_path = write_report(report, out_dir or runs_path.parent)
     return report, json_path, md_path

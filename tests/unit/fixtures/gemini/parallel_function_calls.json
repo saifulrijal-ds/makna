@@ -1,0 +1,45 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the documented format: two function calls in one turn, the first with a thoughtSignature, and text before them.",
+  "status": 200,
+  "body": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "I will look at two tables."
+            },
+            {
+              "functionCall": {
+                "name": "describe_table",
+                "args": {
+                  "name": "contracts"
+                },
+                "id": "call_a"
+              },
+              "thoughtSignature": "c2lnLWE="
+            },
+            {
+              "functionCall": {
+                "name": "describe_table",
+                "args": {
+                  "name": "payments"
+                },
+                "id": "call_b"
+              }
+            }
+          ]
+        },
+        "finishReason": "STOP",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 200,
+      "candidatesTokenCount": 40,
+      "totalTokenCount": 240
+    }
+  }
+}

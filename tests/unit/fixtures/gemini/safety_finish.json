@@ -1,0 +1,23 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the documented format: a candidate with a safety finish reason and no content.",
+  "status": 200,
+  "body": {
+    "candidates": [
+      {
+        "finishReason": "SAFETY",
+        "index": 0,
+        "safetyRatings": [
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "probability": "HIGH"
+          }
+        ]
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 50,
+      "totalTokenCount": 50
+    }
+  }
+}

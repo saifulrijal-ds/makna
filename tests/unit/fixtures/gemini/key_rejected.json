@@ -1,0 +1,22 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the shape the API answered with for an invalid key (seen once while recording, not saved).",
+  "status": 400,
+  "body": {
+    "error": {
+      "code": 400,
+      "message": "API key not valid. Please pass a valid API key.",
+      "status": "INVALID_ARGUMENT",
+      "details": [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          "reason": "API_KEY_INVALID",
+          "domain": "googleapis.com",
+          "metadata": {
+            "service": "generativelanguage.googleapis.com"
+          }
+        }
+      ]
+    }
+  }
+}

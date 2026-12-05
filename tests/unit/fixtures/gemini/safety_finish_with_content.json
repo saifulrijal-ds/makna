@@ -1,0 +1,36 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the documented format: a candidate with a safety finish reason that still holds a text part and a function call part.",
+  "status": 200,
+  "body": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "partial text"
+            },
+            {
+              "functionCall": {
+                "name": "run_sql",
+                "args": {
+                  "sql": "select 1"
+                },
+                "id": "call_z"
+              },
+              "thoughtSignature": "c2ln"
+            }
+          ]
+        },
+        "finishReason": "SAFETY",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 70,
+      "candidatesTokenCount": 9,
+      "totalTokenCount": 79
+    }
+  }
+}

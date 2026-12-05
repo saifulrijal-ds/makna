@@ -1,0 +1,133 @@
+{
+  "recorded": true,
+  "note": "generateContent with two function declarations (the input schema of makna_search holds type arrays with null); the reply is one functionCall with an id and a thoughtSignature. Recorded 2026-12-02, gemini-3.5-flash.",
+  "request": {
+    "systemInstruction": {
+      "parts": [
+        {
+          "text": "You help find business definitions. Use the tools you are given."
+        }
+      ]
+    },
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Which approved metric is the NPF ratio? Look it up with the search tool."
+          }
+        ]
+      }
+    ],
+    "generationConfig": {
+      "maxOutputTokens": 4096,
+      "thinkingConfig": {
+        "thinkingLevel": "low"
+      }
+    },
+    "tools": [
+      {
+        "functionDeclarations": [
+          {
+            "name": "makna_search",
+            "description": "Find approved metrics, business terms, entities and dimensions by meaning.",
+            "parametersJsonSchema": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "query"
+              ],
+              "properties": {
+                "query": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "limit": {
+                  "type": "integer",
+                  "default": 5,
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "domain": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kinds": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "metric",
+                      "glossary_term",
+                      "entity",
+                      "dimension",
+                      "column"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "list_tables",
+            "description": "List the tables.",
+            "parametersJsonSchema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "status": 200,
+  "body": {
+    "candidates": [
+      {
+        "content": {
+          "parts": [
+            {
+              "functionCall": {
+                "name": "makna_search",
+                "args": {
+                  "kinds": [
+                    "metric"
+                  ],
+                  "query": "NPF ratio"
+                },
+                "id": "call_9646191563955405338"
+              },
+              "thoughtSignature": "ErUCCrICAVjVB3sn38Q8LmOACYSX86zaoFDgF4nYa6RG1/KAgYemWR9v0+iTRM+8EX7WqqFX617+EVfvFydcxsd2jPQ/TfkelLhUbmbNj9e5O+zi9dwLjAlvO2wLp6FT0XLY/spLSezXCbV+Y+MWrd57bVF/aKUJGwXX4tSotLqmFKzHJPCwXLTZU0z1/0ajIyldWcSZ1KoutwCxUoe45d8AQOTCNQpFI3yLrMbkThPyZ27mhejy/p8C6VWzG5hHf56vsxAVMzTvabkdf4Rr/VqgV8tYMX8Xah+CmbyY01CUQM/+J7aNt3KTzn5cLwgeUoEbIK4CJFdM3ZWlwWRwFe3bCipbGA5NFGenMFeRDwrWocWUcjeoFQaopPWtt+uZanKFmy1I3P6Lr7kvXS1L04/C62KpDn+O"
+            }
+          ],
+          "role": "model"
+        },
+        "finishReason": "STOP",
+        "index": 0,
+        "finishMessage": "Model generated function call(s)."
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 206,
+      "candidatesTokenCount": 25,
+      "totalTokenCount": 269,
+      "promptTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 206
+        }
+      ],
+      "thoughtsTokenCount": 38,
+      "serviceTier": "standard"
+    },
+    "modelVersion": "gemini-3.6-flash",
+    "responseId": "O-APa_bNMeH8wbUPusfwqQc"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the documented error format: 429 with no retry delay.",
+  "status": 429,
+  "body": {
+    "error": {
+      "code": 429,
+      "message": "Resource has been exhausted (e.g. check quota).",
+      "status": "RESOURCE_EXHAUSTED"
+    }
+  }
+}
