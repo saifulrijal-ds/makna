@@ -181,3 +181,17 @@ def test_the_agent_command_refuses_a_linked_reports_directory_before_anything_is
     assert cli.main(["agent", "--model", "fake", "--quick", "--run-name", "linked"]) == 2
     assert "is a link" in capsys.readouterr().err
     assert list(elsewhere.iterdir()) == []
+
+
+def test_the_reports_directory_of_the_option_may_not_be_a_link_either(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from evals import cli
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tmp_path / "reports").symlink_to(elsewhere)
+    args = ["agent", "--model", "fake", "--quick", "--run-name", "r"]
+    assert cli.main([*args, "--reports-dir", str(tmp_path / "reports")]) == 2
+    assert "reports on the way to the run directory is a link" in capsys.readouterr().err
+    assert list(elsewhere.iterdir()) == []
