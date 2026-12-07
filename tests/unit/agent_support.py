@@ -87,3 +87,25 @@ def small_scan() -> PersonalScan:
             "birth_date": ["1990-01-02", "1985-05-06", "1979-07-08"],
         }
     )
+
+
+def manifest(data: dict[str, Any] | None) -> dict[str, Any]:
+    """A conditions.json as `agent` writes it, for the model and prompt of this module."""
+    from evals.agent.conditions import stored_hash
+
+    stored = {
+        "model_id": MODEL,
+        "prompt_hash": PROMPT,
+        "tools_hash": "tools-1",
+        "golden_hash": "golden-1",
+        "data": data,
+    }
+    return {**stored, "settings": {}, "conditions": stored_hash(stored)}
+
+
+def checked_manifest(seed: int, scale: float) -> dict[str, Any]:
+    """The manifest of runs made on the data of `seed` and `scale` (checked by `agent`)."""
+    from evals.agent.dataset import scan_data
+    from evals.agent.scan import generated_scan
+
+    return manifest(scan_data(seed, scale, generated_scan(seed, scale)))

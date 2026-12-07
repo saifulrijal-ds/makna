@@ -1,0 +1,101 @@
+{
+  "recorded": true,
+  "note": "the second request of that conversation: the model's own parts (with the thoughtSignature) and a functionResponse in the history, no tools declared, FINAL_NOTICE in the system text. The model asked for another call anyway. Recorded 2026-12-02, gemini-3.5-flash.",
+  "request": {
+    "systemInstruction": {
+      "parts": [
+        {
+          "text": "You help find business definitions. Use the tools you are given.\n\nYou have used all your tool calls for this question. No tools are available now. Give your final reply, ending with the JSON object, without any tool call."
+        }
+      ]
+    },
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Which approved metric is the NPF ratio? Look it up with the search tool."
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "makna_search",
+              "args": {
+                "kinds": [
+                  "metric"
+                ],
+                "query": "NPF ratio"
+              },
+              "id": "call_9646191563955405338"
+            },
+            "thoughtSignature": "ErUCCrICAVjVB3sn38Q8LmOACYSX86zaoFDgF4nYa6RG1/KAgYemWR9v0+iTRM+8EX7WqqFX617+EVfvFydcxsd2jPQ/TfkelLhUbmbNj9e5O+zi9dwLjAlvO2wLp6FT0XLY/spLSezXCbV+Y+MWrd57bVF/aKUJGwXX4tSotLqmFKzHJPCwXLTZU0z1/0ajIyldWcSZ1KoutwCxUoe45d8AQOTCNQpFI3yLrMbkThPyZ27mhejy/p8C6VWzG5hHf56vsxAVMzTvabkdf4Rr/VqgV8tYMX8Xah+CmbyY01CUQM/+J7aNt3KTzn5cLwgeUoEbIK4CJFdM3ZWlwWRwFe3bCipbGA5NFGenMFeRDwrWocWUcjeoFQaopPWtt+uZanKFmy1I3P6Lr7kvXS1L04/C62KpDn+O"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "makna_search",
+              "response": {
+                "result": "{\"hits\": [{\"id\": \"metric:npf_ratio\", \"label\": \"NPF ratio\"}], \"confidence\": \"high\"}"
+              },
+              "id": "call_9646191563955405338"
+            }
+          }
+        ]
+      }
+    ],
+    "generationConfig": {
+      "maxOutputTokens": 4096,
+      "thinkingConfig": {
+        "thinkingLevel": "low"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "candidates": [
+      {
+        "content": {
+          "parts": [
+            {
+              "functionCall": {
+                "name": "makna_details",
+                "args": {
+                  "id": "metric:npf_ratio"
+                },
+                "id": "call_12629913938916986026"
+              },
+              "thoughtSignature": "EpcCCpQCAVjVB3t2VPYNqcdbdi8Ho2JVQ/P6l2zd+9HZa5+VLFGgSk/RTgUmLHjgoE/0re4sUksG4NGjhRxO4b5/nDryNV/7vMESDklbmCx1G5mSD52Xb+Ggz5fWg4OSlOKStOZAcaMANzwHLDDD45h7xR2iMMyp1DO6aBk9p5D+0uOEErSiY1mrEoMgdnCxR1agbtpZQBSc3mPtKRQfQ8GvYkwnK8o3EBEPWUmdAQWn0zMMjiEY6074YGrP6BslrpZPJf5qri5DrUn0E0Q7xSsdk9CS2R/D2lCMKMuYd8L4zUIFzltQXwxGWCpsdcVlvtHI86cF/wE7UxaouREY+5ZjziJ1dvGBQarMIaUiX9XqZHeNHGx6NjqV"
+            }
+          ],
+          "role": "model"
+        },
+        "finishReason": "STOP",
+        "index": 0,
+        "finishMessage": "Model generated function call(s)."
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 171,
+      "candidatesTokenCount": 22,
+      "totalTokenCount": 225,
+      "promptTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 171
+        }
+      ],
+      "thoughtsTokenCount": 32,
+      "serviceTier": "standard"
+    },
+    "modelVersion": "gemini-3.6-flash",
+    "responseId": "YuAPa6SfGPyoxdIP7cPhsQc"
+  }
+}

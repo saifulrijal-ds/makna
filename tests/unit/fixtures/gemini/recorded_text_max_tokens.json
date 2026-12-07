@@ -1,0 +1,37 @@
+{
+  "recorded": true,
+  "note": "generateContent, one short text request; the reply stops at maxOutputTokens (thinking tokens use the budget). Recorded 2026-12-02 with model id gemini-3.5-flash (the reply names modelVersion gemini-3.6-flash).",
+  "status": 200,
+  "body": {
+    "candidates": [
+      {
+        "content": {
+          "parts": [
+            {
+              "text": "Ready.\")\n\n    Wait, the user",
+              "thoughtSignature": "EsoICscIAVjVB3t0rZX+sa9ApbEasglQLl2JQZ8G3UhABw4LJS7Nc8XraORaSyC1G1LFV+/TxrNJQtRn+zaNdufD+ex0I6wFKV5xB8Jd8owu8+gcXN0LviSWJoebea8rP2bI6rFGP8+wFlM8TcZP2tCs+qSWB7QEuPmlHr9/4jEuKS6HYTe19f8RIxc7onH/HfwxFIE9IB5OzwmOLtXhGJTOL6hD/rqE4fFHql3GurZ/T7dBTGbOOmUTDk1SAKghcvTZvvgny4PsfLfrEIikwS5QAORgdiL6zbY1UrRjHziitBE5VyrwiMrDanBrEWw5zwngGc9DEsEXNMQHzXnmU6FW96ciViXJf0ldWczN5mp6uNAkOVFUpb3VubhyQiEZDojzKFNfJoMxd1Br0e2JfYMcSaG/afZLhAObk9Ff4VeCxXit3gsroPtRaEuRGxQEWQ3L5jcDb/FJ0F0qBtjhSB2JUJm64yLvP8wQjfUGfCitxGqT3/B1KDM7F5U3yUnl2lHQVGIgveWlmjTVYC0GmpCjNaWtsFOSRA7kXwzufh9LIRUZXrtAUwsmbaZbY+OTj4OFvnsqo8iln0LRbq/DWMhnaNbb4BKv2XT0GNuYEzEODpFtuurBaMDX8ZqBG2JOBkQ85EGtbT+U0zhMw9tx17hdwJ3Nsejk6k55g4b1qgfaH9w02TRuQkQCjXDfvzlKC080KuH149a82tJ1PDZEO3UeoHekAprPAkCWGUUBiPREnHzZxh6qT7tJ3YwCEfhzH0HgI/CjWBvcwT8Sq+0y7KMnqs8XqIcIhhJ0fRECZ+yyu0qIWmAUlucM5Y2X38luaK1MUi4omv54tlKNBK5kL1gqRObWbI6JOUgsixPAX9Twh2gp1abaMuH+cRTtkJrq58/Hsn2jbPyCaZY6zxqBIMQxwZW5UJf2hTS7P6BYvuG61IwfpTSPS9ifZSc0oCCD03xm+4LYow06aQ0T6qnI9DBzjEu0Zxmec/EN7Yof13YYH5e032g3mpouVYIIZYyxZE0ntVbnxzfJozw3PE5b/xps6FZYowTwhYKwOnaXPqnVB2tu6NsXJ6DuLadv4MNisKO7TnqBfJaTCgWa4BcARNVomXwec5S7lNizEpyzRiZeObw3SrxbN8bOZd09nsjm4qhtG/SOUC3YX01m86EL44N9pt9y6iiRH1hJgaC7z12PjLwY/uSGch0y0T7D5JsKPtnjfLOtxP0wRcI04h27F17leJG4lAdgWErZBP51vl1Vs4fglfeNycdXdkVRZ29GoY+MQHE1SH3WMwI2bQNUndy6HPfvIeO1cgxeHMC2Ek4LZ+UJ6t1OeT6Ta+vxVgcIJEj7VLv8p8whes/Bn7JVxtos5gFSr/tYkBGPxNr/i8AiFW1b6FsTxqdjU29LIqlm+qhJdENOYoP6j2jYGe3yfgtVnsYS0ZRO20EKj/Fr1GqxfyESxiab8CSrB1I1"
+            }
+          ],
+          "role": "model"
+        },
+        "finishReason": "MAX_TOKENS",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 13,
+      "candidatesTokenCount": 8,
+      "totalTokenCount": 265,
+      "promptTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 13
+        }
+      ],
+      "thoughtsTokenCount": 244,
+      "serviceTier": "standard"
+    },
+    "modelVersion": "gemini-3.6-flash",
+    "responseId": "EuAPa_q8Gv3hytMP_u_MoQs"
+  }
+}

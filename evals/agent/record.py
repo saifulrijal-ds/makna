@@ -4,11 +4,11 @@ A runs file (`evals/reports/agent/<run-name>/runs.jsonl`) holds one JSON object 
 per finished run. The harness (WP-22B) appends each run as soon as it ends; this module defines the
 line (`RunRecord`), writes one (`dump_line`) and reads a file (`read_runs`).
 
-Every line carries a `conditions` string: a hash of the model id, the prompt, the tools and the
-golden set the run was made under (`conditions_hash`). A file whose lines do not all carry the same
-conditions (or the same model id and prompt hash) is refused: a report never mixes conditions
-(section 5.5). A line that does not validate is an error that names its line number and the
-field, never the text of the line (a tool result can hold personal data).
+Every line carries a `conditions` string: a hash of the model id, the prompt, the tools, the
+golden set and the sample data the run was made under (`conditions_hash`). A file whose lines do
+not all carry the same conditions (or the same model id and prompt hash) is refused: a report
+never mixes conditions (section 5.5). A line that does not validate is an error that names its
+line number and the field, never the text of the line (a tool result can hold personal data).
 """
 
 from __future__ import annotations
@@ -22,8 +22,12 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from evals.agent import files
+
 RUN_SCHEMA = "makna-eval-agent-run/v1"
 ARMS = ("M", "R")
+DISCARDED_FILE = "discarded.jsonl"
+"""Runs a stop dropped, kept apart from the runs file so that the report still scans them."""
 MAX_PROBLEMS = 20
 """A runs file with more bad lines than this names the first ones and says how many more."""
 
@@ -75,10 +79,15 @@ class RunRecord(_Strict):
         return (self.question, self.arm, self.run)
 
 
-def conditions_hash(*, model_id: str, prompt_hash: str, tools_hash: str, golden_hash: str) -> str:
-    """The `conditions` of a run: equal exactly when model id, prompt, tools and golden set are."""
+def conditions_hash(
+    *, model_id: str, prompt_hash: str, tools_hash: str, golden_hash: str, data_hash: str = ""
+) -> str:
+    """The `conditions` of a run: equal exactly when model id, prompt, tools, golden set and the
+    sample data (seed, scale, customers, digest; empty when none is recorded) are."""
     payload = json.dumps(
-        [model_id, prompt_hash, tools_hash, golden_hash], ensure_ascii=True, separators=(",", ":")
+        [model_id, prompt_hash, tools_hash, golden_hash, data_hash],
+        ensure_ascii=True,
+        separators=(",", ":"),
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
@@ -143,7 +152,7 @@ def check_conditions(records: Iterable[RunRecord]) -> None:
 def read_runs(path: Path) -> list[RunRecord]:
     """Read and validate a runs file. Raises `RunsFileError` (also for a file with no run)."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = files.read_bytes(path).decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise RunsFileError(f"cannot read {path}: {type(error).__name__}") from None
     records = parse_lines(text.splitlines())

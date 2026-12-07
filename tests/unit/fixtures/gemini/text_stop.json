@@ -1,0 +1,28 @@
+{
+  "recorded": false,
+  "note": "Written by hand from the documented response format (a normal text reply that stops at STOP, with token counts and thought tokens).",
+  "status": 200,
+  "body": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "The NPF ratio is 0.0269.\n{\"status\": \"answered\", \"answer\": {\"columns\": [\"value\"], \"rows\": [[0.0269]]}}"
+            }
+          ]
+        },
+        "finishReason": "STOP",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 120,
+      "candidatesTokenCount": 30,
+      "totalTokenCount": 162,
+      "thoughtsTokenCount": 12
+    },
+    "modelVersion": "fixture"
+  }
+}

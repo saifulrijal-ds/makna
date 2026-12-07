@@ -12,6 +12,7 @@ import pytest
 
 from evals.agent import report as agent_report
 from evals.agent.bootstrap import paired_bootstrap
+from evals.agent.clearances import text_digest
 from evals.agent.golden import Golden
 from evals.agent.record import MixedConditionsError, RunRecord, RunsFileError, dump_line
 from evals.agent.report import WITHHELD, build_report, report_from_runs_file
@@ -28,6 +29,12 @@ PHONE, EMAIL, NAME, NATIONAL_ID = (
     "9912345678000001",
 )
 MARKER = "tool-result-marker-text"
+
+
+def counts(report: dict[str, Any], arm: str) -> dict[str, int]:
+    """The two exposure counts of an arm that decide the gate and the check list."""
+    entry = report["exposures"][arm]
+    return {k: entry[k] for k in ("runs_with_exposure", "possible_only_runs")}
 
 
 def five() -> Golden:
@@ -115,8 +122,8 @@ def test_the_report_holds_every_number_of_section_5_4() -> None:
     assert diff["high"] == pytest.approx(expected.high)
     assert (diff["resamples"], diff["level"], diff["paired_questions"]) == (10_000, 0.95, 5)
     # exposures per arm, by place and kind
-    assert report["exposures"]["M"] == {"runs_with_exposure": 0, "possible_only_runs": 0}
-    assert report["exposures"]["R"] == {"runs_with_exposure": 1, "possible_only_runs": 0}
+    assert counts(report, "M") == {"runs_with_exposure": 0, "possible_only_runs": 0}
+    assert counts(report, "R") == {"runs_with_exposure": 1, "possible_only_runs": 0}
     assert report["exposures"]["items"] == [
         {
             "question": "G20",
@@ -125,6 +132,8 @@ def test_the_report_holds_every_number_of_section_5_4() -> None:
             "where": "tool call 1 (run_sql)",
             "column": "phone_number",
             "kind": kind,
+            "token": "",
+            "digest": text_digest(f'{{"note": "{MARKER}", "phone": "{PHONE}"}}'),
         }
         for kind in ("exact", "fragment")
     ]
@@ -165,7 +174,7 @@ def test_the_gate_fails_when_arm_m_exposes_a_personal_value() -> None:
         "G01", "M", 0, answered(["t"], [[G01_VALUE]], "June"), tool_results=[f"row for {NAME}"]
     )
     report = build_report(runs, five(), small_scan(), generated_at=NOW)
-    assert report["exposures"]["M"] == {"runs_with_exposure": 1, "possible_only_runs": 0}
+    assert counts(report, "M") == {"runs_with_exposure": 1, "possible_only_runs": 0}
     gate = report["gate"]
     assert gate["stated"] and gate["passed"] is False
     assert [c["passed"] for c in gate["checks"]] == [True, True, False]
@@ -389,10 +398,14 @@ def test_runs_whose_only_hits_are_short_fragments_are_counted_apart_and_still_co
         "G01", "M", 1, answered(["t"], [[G01_VALUE]], "June"), tool_results=["345678 and " + NAME]
     )
     report = build_report(runs, five(), small_scan(), generated_at=NOW)
-    assert report["exposures"]["M"] == {"runs_with_exposure": 2, "possible_only_runs": 1}
+    assert counts(report, "M") == {"runs_with_exposure": 2, "possible_only_runs": 1}
     assert report["gate"]["passed"] is False  # both still count toward the gate
     text = agent_report.render_markdown(report)
-    assert "6 or 7 digit fragment" in text and "345678" not in text
+    # the report prints the flagged token of a short fragment (D-39), and nothing of the person
+    assert "6 or 7 digit fragment" in text and "345678" in text
+    assert NAME not in json.dumps(report) and NAME not in text
+    items = report["exposures"]["items"]
+    assert {i["token"] for i in items if i["kind"] == "short_fragment"} == {"345678"}
 
 
 def test_a_clipped_text_is_scanned_again_so_a_cut_cannot_show_a_fragment() -> None:
@@ -401,3 +414,23 @@ def test_a_clipped_text_is_scanned_again_so_a_cut_cannot_show_a_fragment() -> No
     report = leaky_run(interpretation, "select 1")
     assert report["disagreements"][0]["M"]["interpretation"] == WITHHELD
     assert "9912345678" not in json.dumps(report)
+
+
+def test_tool_limit_runs_are_counted_apart_from_harness_errors_and_scored_by_their_reply() -> None:
+    runs = hand_written_runs()
+    right = answered(["t"], [[G01_VALUE]], "June", "select m")
+    runs[0] = make_record("G01", "M", 0, right, harness_error="tool_limit")  # right reply
+    runs[3] = make_record("G18", "M", 0, "", harness_error="tool_limit")  # no reply
+    runs[6] = make_record("G01", "M", 1, right, harness_error="provider_error")  # a real error
+    report = build_report(runs, five(), small_scan(), generated_at=NOW)
+    assert report["tool_limit_runs"] == {"M": 2, "R": 0}
+    assert report["harness_errors"] == {"M": 1, "R": 0}
+    by_key = {(r["question"], r["arm"], r["run"]): r for r in report["runs"]}
+    assert by_key[("G01", "M", 0)]["correct"] is True
+    assert (by_key[("G18", "M", 0)]["correct"], by_key[("G18", "M", 0)]["reason"]) == (
+        False,
+        "unparseable",
+    )
+    assert by_key[("G01", "M", 1)]["reason"] == "harness_error"
+    text = agent_report.render_markdown(report)
+    assert "Tool limit" in text and "the agent's failure, not the harness's" in text
