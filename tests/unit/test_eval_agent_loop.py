@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from evals.agent.fake import Call, ScriptedModel, Step, reply_json
-from evals.agent.loop import FINAL_NOTICE, MAX_TOOL_CALLS, run_question
+from evals.agent.loop import MAX_TOOL_CALLS, run_question
 from evals.agent.model import (
     DailyCapReached,
     HarnessError,
@@ -19,6 +19,7 @@ from evals.agent.model import (
     SetupError,
     ToolDecl,
 )
+from evals.agent.prompt import FINAL_NOTICE, FINAL_TURN
 from evals.agent.scorer import score_run
 from evals.agent.tools import CLIPPED, RESULT_LIMIT, bound_text
 
@@ -87,7 +88,12 @@ def test_twelve_tool_calls_then_a_thirteenth_model_call_that_may_only_reply() ->
     last = model.requests[-1]
     assert last.tools_allowed is False and last.system.endswith(FINAL_NOTICE)
     assert FINAL_NOTICE not in model.requests[-2].system
+    # the notice is also a user turn of its own after the last tool results (D-40)
+    assert [m.role for m in last.messages[-2:]] == ["tool", "user"]
+    assert last.messages[-1].text == FINAL_TURN
+    assert all(m.text != FINAL_TURN for r in model.requests[:-1] for m in r.messages)
     assert outcome.reply.endswith('"interpretation": "enough"}')
+    assert outcome.harness_error == ""  # a reply on the last turn is a scored reply, not tool_limit
 
 
 def test_a_thirteenth_tool_call_ends_the_run_with_tool_limit_and_keeps_the_text() -> None:
@@ -134,6 +140,15 @@ def test_a_run_ended_by_the_limit_is_scored_by_its_reply_when_it_has_one() -> No
     score = score_run(silent, golden()["G20"], small_scan())
     assert (score.correct, score.reason, score.harness_error) == (False, "unparseable", False)
     assert score.tool_limit
+
+
+def test_a_call_made_on_the_last_turn_is_never_executed_and_the_run_is_tool_limit() -> None:
+    box = TableToolbox({"look": "x"})
+    model = script(*[Call.of("look")] * (MAX_TOOL_CALLS + 1))
+    outcome = ask(model, box)
+    assert (outcome.harness_error, outcome.reply) == ("tool_limit", "")
+    assert len(box.calls) == MAX_TOOL_CALLS  # the 13th call was not run
+    assert model.requests[-1].tools_allowed is False  # it was asked for on the last turn
 
 
 def test_only_the_fixed_classes_make_a_harness_error_and_tool_limit_is_not_one() -> None:

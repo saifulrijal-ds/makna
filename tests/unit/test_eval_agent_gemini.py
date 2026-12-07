@@ -16,7 +16,6 @@ import pytest
 
 from evals.agent.gemini import BASE_URL, check_key
 from evals.agent.limiter import RateLimiter
-from evals.agent.loop import FINAL_NOTICE
 from evals.agent.model import (
     DailyCapReached,
     HarnessError,
@@ -26,6 +25,7 @@ from evals.agent.model import (
     ToolDecl,
     ToolRequest,
 )
+from evals.agent.prompt import FINAL_NOTICE, FINAL_TURN
 
 from .agent_harness_support import (
     FAKE_KEY,
@@ -438,3 +438,29 @@ def test_the_command_prints_the_class_of_an_unexpected_error_and_never_its_text(
     assert cli.main(["agent-report", "runs.jsonl"]) == 2
     out = capsys.readouterr()
     assert "unexpected RuntimeError" in out.err and FAKE_KEY not in out.out + out.err
+
+
+def test_the_last_call_ends_with_a_user_turn_of_its_own_after_the_tool_results() -> None:
+    """D-40: no tools, the notice in the system text, and the turn text after the results."""
+    first = fixture("recorded_function_call")
+    parts = first["body"]["candidates"][0]["content"]["parts"]
+    call = parts[0]["functionCall"]
+    history = (
+        QUESTION,
+        Message(
+            role="assistant",
+            tool_calls=(ToolRequest(call["name"], call["args"], call["id"]),),
+            provider_data=parts,
+        ),
+        Message(role="tool", tool_name=call["name"], call_id=call["id"], text="{}"),
+        Message(role="user", text=FINAL_TURN),
+    )
+    m = mocked_gemini(["text_stop"])
+    ask(m, *history, tools=tools_of(first), allowed=False, system=SYSTEM + FINAL_NOTICE)
+    body = m.bodies()[0]
+    assert "tools" not in body and "toolConfig" not in body
+    assert body["systemInstruction"]["parts"][0]["text"].endswith(FINAL_NOTICE)
+    roles = [c["role"] for c in body["contents"]]
+    assert roles == ["user", "model", "user", "user"]
+    assert "functionResponse" in body["contents"][2]["parts"][0]  # the results, then ...
+    assert body["contents"][3]["parts"] == [{"text": FINAL_TURN}]  # ... the turn of its own

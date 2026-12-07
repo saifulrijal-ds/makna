@@ -7,7 +7,7 @@ provider = "gemini"
 # The model id is part of the conditions of a run: it is recorded in every run and in the report,
 # and a run directory is refused under another id. A pinned name, never a "-latest" alias, so
 # that a run's conditions cannot change under it. The owner confirms the id before the quick run.
-id = "gemini-3.8-flash"
+id = "gemini-3.5-flash-lite"
 max_output_tokens = 8192          # for one model call; thinking tokens count against it
 timeout_seconds = 120             # for one HTTP call
 # temperature = 1.0               # left to the model unless set (a low value is not advised for

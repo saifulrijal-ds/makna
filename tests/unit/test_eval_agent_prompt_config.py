@@ -65,7 +65,7 @@ def test_the_committed_configuration_is_valid_pinned_and_bounded() -> None:
     """The owner chose the model and a paid key's tier (2026-12-07); the limits stay bounded so
     that a run cannot spend without limit."""
     config = load_config(CONFIG_FILE)
-    assert config.model.provider == "gemini" and config.model.id == "gemini-3.8-flash"
+    assert config.model.provider == "gemini" and config.model.id == "gemini-3.5-flash-lite"
     assert not config.model.id.endswith("-latest")
     assert config.limits.requests_per_minute <= 300 and config.limits.requests_per_day <= 5000
     assert config.limits.retry_limit >= 1
@@ -156,3 +156,17 @@ def test_the_manifest_is_written_once_and_names_what_changed(tmp_path: Path) -> 
     (tmp_path / FILE_NAME).write_text("[1]")
     with pytest.raises(SetupError, match="cannot be read"):
         check_manifest(tmp_path, conditions())  # type: ignore[arg-type]
+
+
+def test_the_texts_of_the_last_model_call_are_part_of_the_prompt_hash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run made with another final turn cannot be resumed: the hash is a condition (D-40)."""
+    from evals.agent import prompt
+
+    before = prompt_hash()
+    monkeypatch.setattr(prompt, "FINAL_TURN", prompt.FINAL_TURN + " Hurry.")
+    assert prompt_hash() != before
+    monkeypatch.undo()
+    monkeypatch.setattr(prompt, "FINAL_NOTICE", prompt.FINAL_NOTICE + " Hurry.")
+    assert prompt_hash() != before

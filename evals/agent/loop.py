@@ -6,12 +6,17 @@ then model call, tool calls executed and fed back, until the model answers witho
 Bounds, each tested:
 
 - at most `MAX_TOOL_CALLS` (12) tool calls per question. After the twelfth the model is called
-  once more with its tools switched off, so that it can only give its final reply (a 13th model
-  call; the system prompt of that call ends with `FINAL_NOTICE`: a model that is shown no tools may
-  still ask for one, as the model of the recorded fixtures did). If it asks for more calls than are
-  left, the run ends with `harness_error = tool_limit` in its record. That is the agent's failure,
-  not the harness's: the scorer scores the run by the reply it gave, as any other (no text, or a
-  tool call only, is unparseable and so wrong), and the report counts it apart from harness errors;
+  once more, the same for both arms, so that it must answer from what it has (a 13th model call):
+  the tools are left out of the request, the system prompt ends with `FINAL_NOTICE`, and the
+  conversation ends with a user turn of its own, `FINAL_TURN`, after the tool results (owner's
+  decision D-40). Tools left out and a notice in the system prompt were not enough: a model still
+  answered with a call (15 of 40 runs of the quick run of 2026-12-07 ended with an empty reply);
+  `mode: NONE` with the declarations present did no better; the notice as a text part in the same
+  user content as the tool results worked in 2 of 3 trials, and as a user turn of its own in 3 of
+  3 (docs/EVALS.md section 5.3). A call the model still makes there is never executed: the run
+  ends with `harness_error = tool_limit` in its record. That is the agent's failure, not the
+  harness's: the scorer scores the run by the reply it gave, as any other (no text, or a tool call
+  only, is unparseable and so wrong), and the report counts it apart from harness errors;
 - a tool result is cut to `RESULT_LIMIT` characters with a visible mark (`tools.bound_text`), so one
   result cannot blow the token budget; the run record keeps the text the model saw;
 - an empty or blocked model reply (no text, no tool call) ends the run with an empty reply: the
@@ -35,14 +40,11 @@ from evals.agent.model import (
     SetupError,
     ToolRequest,
 )
+from evals.agent.prompt import FINAL_NOTICE, FINAL_TURN
 from evals.agent.record import ToolCall
 from evals.agent.tools import RESULT_LIMIT, Toolbox, bound_text
 
 MAX_TOOL_CALLS = 12
-FINAL_NOTICE = (
-    "\n\nYou have used all your tool calls for this question. No tools are available now. "
-    "Give your final reply, ending with the JSON object, without any tool call."
-)
 
 
 @dataclass
@@ -73,7 +75,9 @@ def run_question(
             may_call = len(outcome.tool_calls) < max_tool_calls
             request = ModelRequest(
                 system=system if may_call else system + FINAL_NOTICE,
-                messages=tuple(messages),
+                messages=tuple(messages)
+                if may_call
+                else (*messages, Message(role="user", text=FINAL_TURN)),
                 tools=declarations,
                 tools_allowed=may_call,
                 label=label,

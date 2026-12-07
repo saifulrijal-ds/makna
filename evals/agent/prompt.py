@@ -17,9 +17,24 @@ TODAY = "2026-07-01"
 SECTION = re.compile(r"^=== (common|arm M|arm R) ===$", re.MULTILINE)
 HASH_LENGTH = 32
 
+FINAL_NOTICE = (
+    "\n\nYou have used all your tool calls for this question. No tools are available now. "
+    "Give your final reply, ending with the JSON object, without any tool call."
+)
+"""Appended to the system prompt of the last model call of a question (`loop.py`)."""
+FINAL_TURN = (
+    "You have used all your tool calls for this question. No tools are available now. "
+    "Reply now in text, ending with the JSON object. Do not call a tool."
+)
+"""The text of the user turn that follows the last tool results, in the same last model call."""
+
 
 def prompt_hash(path: Path = PROMPT_FILE) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:HASH_LENGTH]
+    """The hash of the prompt file and of the two texts of the last model call. The last call is
+    part of what the model is told, so a change of it is a change of the conditions of a run: a
+    run directory made with another final turn cannot be resumed (`conditions.check_manifest`)."""
+    parts = (path.read_bytes(), FINAL_NOTICE.encode("utf-8"), FINAL_TURN.encode("utf-8"))
+    return hashlib.sha256(b"\0".join(parts)).hexdigest()[:HASH_LENGTH]
 
 
 def sections(path: Path = PROMPT_FILE) -> dict[str, str]:
