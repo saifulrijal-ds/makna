@@ -7,18 +7,18 @@ provider = "gemini"
 # The model id is part of the conditions of a run: it is recorded in every run and in the report,
 # and a run directory is refused under another id. A pinned name, never a "-latest" alias, so
 # that a run's conditions cannot change under it. The owner confirms the id before the quick run.
-id = "gemini-3.5-flash"
+id = "gemini-3.8-flash"
 max_output_tokens = 8192          # for one model call; thinking tokens count against it
 timeout_seconds = 120             # for one HTTP call
 # temperature = 1.0               # left to the model unless set (a low value is not advised for
 #                                 # the newer models)
 # thinking_level = "low"          # left to the model unless set: minimal, low, medium or high
 
-# Conservative defaults for a free tier. The owner sets them to the key's tier before a run.
+# Set for the owner's paid key, kept well under its tier; a 429 still backs off and retries.
 [limits]
-requests_per_minute = 5
-tokens_per_minute = 100000
-requests_per_day = 200            # counted over the last 24 hours, kept across restarts
+requests_per_minute = 150
+tokens_per_minute = 1000000
+requests_per_day = 5000           # counted over the last 24 hours, kept across restarts
 retry_limit = 5                   # retries of one call after a 429, a 5xx or a network error
 backoff_seconds = 2.0             # first back-off when the provider gives no delay; doubles each time
 max_backoff_seconds = 60.0

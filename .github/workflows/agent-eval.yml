@@ -7,8 +7,8 @@
 # actions are pinned by commit SHA (the tag is in the comment), because this is the one job that
 # holds a third-party secret: a tag that moves cannot put other code next to the key.
 #
-# BEFORE you start it, set the limits in evals/agent.toml to the tier of the key. The defaults are
-# conservative for a free tier (5 requests a minute, 200 a day). A quick run makes about 250 model
+# BEFORE you start it, set the limits in evals/agent.toml to the tier of the key. They are now
+# set for the owner's paid key (150 requests a minute, 5,000 a day). A quick run makes about 250 model
 # calls (one for each tool call and one for each final reply; at most 13 for a run, so at most
 # 520), more when a call is retried. With a daily cap below that the run stops on the cap
 # (exit code 3): the job ends with a notice that says so and fails, the finished runs are in the
@@ -35,9 +35,9 @@ jobs:
     # not. Nothing in this repository creates or changes the environment or its secrets.
     environment: agent-eval
     runs-on: ubuntu-latest
-    # Stack start about 5 minutes; the quick run makes about 250 model calls, and the conservative
-    # limit of evals/agent.toml is 5 requests a minute: about 50 minutes, with retries and a
-    # margin for a slower tier. A run that is cut by the daily cap exits 3 and fails the job.
+    # Stack start about 5 minutes; the quick run makes about 250 model calls, paced by the limits
+    # of evals/agent.toml (about 50 minutes at 5 requests a minute, much less on a paid tier),
+    # with retries and a margin. A run that is cut by the daily cap exits 3 and fails the job.
     timeout-minutes: 120
     steps:
       - name: Check that the key is configured

@@ -61,11 +61,13 @@ def test_the_prompt_hash_follows_the_file(tmp_path: Path) -> None:
 # --- configuration ---
 
 
-def test_the_committed_configuration_is_valid_pinned_and_conservative() -> None:
+def test_the_committed_configuration_is_valid_pinned_and_bounded() -> None:
+    """The owner chose the model and a paid key's tier (2026-12-07); the limits stay bounded so
+    that a run cannot spend without limit."""
     config = load_config(CONFIG_FILE)
-    assert config.model.provider == "gemini" and config.model.id == "gemini-3.5-flash"
+    assert config.model.provider == "gemini" and config.model.id == "gemini-3.8-flash"
     assert not config.model.id.endswith("-latest")
-    assert config.limits.requests_per_minute <= 10 and config.limits.requests_per_day <= 250
+    assert config.limits.requests_per_minute <= 300 and config.limits.requests_per_day <= 5000
     assert config.limits.retry_limit >= 1
     assigned = [
         line.split("=")[0].strip()
