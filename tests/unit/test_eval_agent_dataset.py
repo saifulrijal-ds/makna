@@ -12,7 +12,7 @@ from data.generator import DEFAULT_SEED, generate
 from evals import cli
 from evals.agent.dataset import resolve_for_report, scan_data, verify_stored_digest
 from evals.agent.model import SetupError
-from evals.agent.record import dump_line
+from evals.agent.record import FULL_RUNS, dump_line
 from evals.agent.scan import PersonalScan, digest_of_columns, generated_scan
 
 from .agent_support import (
@@ -65,7 +65,7 @@ def write_run_dir(
     data = scan_data(seed, scale, generated_scan(seed, scale)) if with_conditions else None
     conditions = manifest(data)["conditions"] if with_conditions else CONDITIONS
     for question in golden().order:
-        for run in range(3):
+        for run in range(FULL_RUNS):
             for arm in ("M", "R"):
                 shown = [leak] if (question, arm, run) == ("G01", "M", 0) else []
                 lines.append(
@@ -121,6 +121,12 @@ def test_the_report_names_the_seed_scale_count_and_digest_and_where_they_come_fr
     text = (tmp_path / "report.md").read_text()
     assert f"seed {DEFAULT_SEED}, scale 0.05" in text and expected["digest"] in text
     assert "300 customers" in text and "checked against the sample database" in text
+    # the full run has one run per question and arm (D-40), and the report says what that means
+    assert (
+        json.loads((tmp_path / "report.json").read_text())["mode"] == "full"
+        and "1 run per arm" in text
+    )
+    assert "run-to-run variation of a model is **not measured**" in text
 
 
 def test_a_full_report_with_unchecked_data_states_no_gate_result_and_exits_2(

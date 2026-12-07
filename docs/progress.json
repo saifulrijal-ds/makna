@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-05",
+  "updated": "2026-12-07",
   "partly_met": {
     "note": "Set at milestone review 1 (docs/reviews/core-complete.md, C-13) and checked by WP-15E against PLAN and the code. A requirement listed here is done-marked under a package, but at this milestone it is only partly met, or it is met in code now and its status is recorded here. 'completed_by' names the package that finishes it, as PLAN assigns it.",
     "NFR-1": {
@@ -646,7 +646,7 @@
         "WP-20"
       ],
       "suggested_model": "Sonnet 5.5",
-      "status": "blocked"
+      "status": "in_review"
     },
     {
       "id": "WP-22C",

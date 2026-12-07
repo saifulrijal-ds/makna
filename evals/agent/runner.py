@@ -32,6 +32,7 @@ from evals.agent.model import TOOL_LIMIT, DailyCapReached, Model, SetupError
 from evals.agent.record import (
     ARMS,
     DISCARDED_FILE,
+    FULL_RUNS,
     RUN_SCHEMA,
     RunRecord,
     RunsFileError,
@@ -43,7 +44,6 @@ from evals.agent.tools import Toolbox
 
 RUNS_FILE = "runs.jsonl"
 QUICK_QUESTIONS = 20
-FULL_RUNS = 3
 
 
 @dataclass(frozen=True)

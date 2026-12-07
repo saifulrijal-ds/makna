@@ -118,7 +118,7 @@ def test_every_tier_fails_a_test_that_would_call_the_real_gemini_api() -> None:
 
 def _full_runs_file(path: Path, status: str) -> None:
     from data.generator import DEFAULT_SEED
-    from evals.agent.record import dump_line
+    from evals.agent.record import FULL_RUNS, dump_line
 
     from .agent_support import checked_manifest, golden, make_record, reply_text
 
@@ -128,7 +128,7 @@ def _full_runs_file(path: Path, status: str) -> None:
     lines = [
         dump_line(make_record(q, arm, i, reply, conditions=recorded["conditions"]))
         for q in golden().order
-        for i in range(3)
+        for i in range(FULL_RUNS)
         for arm in ("M", "R")
     ]
     path.write_text("\n".join(lines) + "\n")

@@ -7,7 +7,8 @@ a full run is committed by WP-22B).
 
 **Mode.** The runs file says what it is by the questions and runs it holds:
 
-- `full`: every golden question, both arms, run indexes 0 to 2 each (3 runs per arm);
+- `full`: every golden question, both arms, `FULL_RUNS` (1) run each: run-to-run variation is not
+  measured;
 - `quick`: the first 20 golden questions (G01 to G20), both arms, run index 0 only;
 - `partial`: anything else (a full run still in progress, or a file from another plan).
 
@@ -40,12 +41,18 @@ from typing import Any
 from evals.agent import bootstrap, files
 from evals.agent.clearances import FILE_NAME, NONE, Clearances, load_clearances
 from evals.agent.golden import Golden
-from evals.agent.record import ARMS, DISCARDED_FILE, RunRecord, RunsFileError, read_runs
+from evals.agent.record import (
+    ARMS,
+    DISCARDED_FILE,
+    FULL_RUNS,
+    RunRecord,
+    RunsFileError,
+    read_runs,
+)
 from evals.agent.scan import PersonalScan
 from evals.agent.scorer import RunScore, find_exposures, score_run
 
 SCHEMA = "makna-eval-agent-report/v1"
-FULL_RUNS = 3
 QUICK_QUESTIONS = 20
 WITHHELD = "(withheld: it holds a personal value)"
 MAX_TEXT = 400
@@ -535,6 +542,13 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += [
             "**Quick run.** 20 questions, 1 run per arm. It finds harness, prompt and quota "
             "problems; it states no gate result (docs/EVALS.md section 5.5).",
+            "",
+        ]
+    elif mode == "full":
+        lines += [
+            f"**Full run.** Every golden question, {FULL_RUNS} run per arm. A question's score is "
+            "its one run, so the run-to-run variation of a model is **not measured**: the "
+            "interval below covers the choice of questions only.",
             "",
         ]
     elif mode == "partial":

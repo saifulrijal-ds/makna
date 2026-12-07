@@ -28,7 +28,14 @@ from evals.agent.runner import RUNS_FILE, Arm, run_all
 
 from .agent_harness_support import TableToolbox
 from .agent_support import golden, make_record, small_scan
-from .test_eval_agent_clearances import NOW, TOKEN, clearance_text, five, full_runs
+from .test_eval_agent_clearances import (  # noqa: F401  (the autouse fixture too)
+    NOW,
+    TOKEN,
+    _three_runs_for_every_question,
+    clearance_text,
+    five,
+    full_runs,
+)
 from .test_eval_agent_report import hand_written_runs
 from .test_eval_agent_runner import arms, cond
 
