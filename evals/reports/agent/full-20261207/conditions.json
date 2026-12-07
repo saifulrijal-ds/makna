@@ -1,0 +1,18 @@
+{
+  "model_id": "gemini-3.5-flash-lite",
+  "prompt_hash": "43861e89eb6cecdcbe3c22105cf588aa",
+  "tools_hash": "942c8997707584e81631985d6c656aba",
+  "golden_hash": "56b5ea85e4dce8c62dc25c414594642a",
+  "data": {
+    "seed": 20261111,
+    "scale": 1.0,
+    "customers": 6000,
+    "digest": "7ad1994b19b0e4e0a6f7a44d2a70bfbf"
+  },
+  "settings": {
+    "max_output_tokens": 8192,
+    "temperature": null,
+    "thinking_level": null
+  },
+  "conditions": "991c7b03a2acbc506f85e90c8e27d1f3"
+}
