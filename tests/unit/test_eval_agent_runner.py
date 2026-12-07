@@ -12,7 +12,7 @@ from evals.agent.conditions import Conditions, make_conditions
 from evals.agent.fake import Call, ScriptedModel, reply_json
 from evals.agent.model import DailyCapReached, HarnessError, ModelRequest, ModelTurn, SetupError
 from evals.agent.prompt import system_prompt
-from evals.agent.record import dump_line, read_runs
+from evals.agent.record import FULL_RUNS, dump_line, read_runs
 from evals.agent.report import report_from_runs_file
 from evals.agent.runner import RUNS_FILE, Arm, RunSummary, plan, run_all, valid_run_name
 from evals.agent.tools import Toolbox
@@ -63,13 +63,13 @@ def keys(path: Path) -> list[tuple[str, str, int]]:
     return [r.key for r in read_runs(path)]
 
 
-def test_quick_mode_wants_g01_to_g20_once_for_each_arm_and_full_mode_three_runs() -> None:
+def test_quick_mode_wants_g01_to_g20_once_for_each_arm_and_full_mode_one_run() -> None:
     quick = plan(golden(), quick=True)
     assert len(quick) == QUICK and {q for q, _, _ in quick} == {f"G{n:02d}" for n in range(1, 21)}
     assert {i for _, _, i in quick} == {0} and {a for _, a, _ in quick} == {"M", "R"}
     full = plan(golden(), quick=False)
-    assert len(full) == len(golden()) * 6 and len(set(full)) == len(full)
-    assert {i for _, _, i in full} == {0, 1, 2}
+    assert len(full) == len(golden()) * 2 * FULL_RUNS and len(set(full)) == len(full)
+    assert {i for _, _, i in full} == set(range(FULL_RUNS)) == {0}  # one run (D-40)
 
 
 @pytest.mark.parametrize("name", ["t", "quick-1", "Run_2", "a" * 64])
@@ -234,7 +234,7 @@ def test_a_quick_run_can_grow_into_a_full_run_under_the_same_name(tmp_path: Path
     run_all(tmp_path, golden(), ScriptedModel(), arms(), cond(), quick=True)
     summary = run_all(tmp_path, golden(), ScriptedModel(), arms(), cond(), quick=False)
     assert summary.already_done == QUICK and summary.complete
-    assert len(keys(tmp_path / RUNS_FILE)) == len(golden()) * 6
+    assert len(keys(tmp_path / RUNS_FILE)) == len(golden()) * 2 * FULL_RUNS
 
 
 def test_a_harness_error_is_recorded_as_its_class_and_the_run_goes_on(tmp_path: Path) -> None:

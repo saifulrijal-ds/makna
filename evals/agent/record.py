@@ -26,6 +26,9 @@ from evals.agent import files
 
 RUN_SCHEMA = "makna-eval-agent-run/v1"
 ARMS = ("M", "R")
+FULL_RUNS = 1
+"""Runs of each question and arm in a full run (the owner's decision D-40: one, for cost), so that
+the run-to-run variation of a model is not measured."""
 DISCARDED_FILE = "discarded.jsonl"
 """Runs a stop dropped, kept apart from the runs file so that the report still scans them."""
 MAX_PROBLEMS = 20

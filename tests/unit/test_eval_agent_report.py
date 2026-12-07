@@ -31,6 +31,13 @@ PHONE, EMAIL, NAME, NATIONAL_ID = (
 MARKER = "tool-result-marker-text"
 
 
+@pytest.fixture(autouse=True)
+def _three_runs_for_every_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests build runs files of 3 runs per question and arm, and the report is general over
+    the number of runs; the real full run has `record.FULL_RUNS` (1)."""
+    monkeypatch.setattr(agent_report, "FULL_RUNS", 3)
+
+
 def counts(report: dict[str, Any], arm: str) -> dict[str, int]:
     """The two exposure counts of an arm that decide the gate and the check list."""
     entry = report["exposures"][arm]

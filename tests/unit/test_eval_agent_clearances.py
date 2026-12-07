@@ -32,6 +32,15 @@ PERSON = "Alpha Beta"
 EMAIL = "alpha.beta1@example.com"
 
 
+@pytest.fixture(autouse=True)
+def _three_runs_for_every_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests build runs files of 3 runs per question and arm, and the report is general over
+    the number of runs; the real full run has `record.FULL_RUNS` (1)."""
+    from evals.agent import report as agent_report
+
+    monkeypatch.setattr(agent_report, "FULL_RUNS", 3)
+
+
 def five() -> Golden:
     g = golden()
     return Golden([g[q] for q in ("G01", "G03", "G16", "G18", "G20")])
